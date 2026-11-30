@@ -15,12 +15,13 @@ const explorerBases = {
 const portalAbi = [
   "function name() view returns (string)", "function symbol() view returns (string)",
   "function decimals() view returns (uint8)", "function totalSupply() view returns (uint256)",
-  "function balanceOf(address) view returns (uint256)", "function transfer(address,uint256) returns (bool)",
+  "function balanceOf(address) view returns (uint256)",
   "function criarNoticia(string,string) returns (address)", "function totalNoticias() view returns (uint256)",
   "function noticiaPorIndice(uint256) view returns (address)", "function noticiaTemplate() view returns (address)",
-  "function owner() view returns (address)", "function mint(address,uint256)",
+  "function owner() view returns (address)", "function darGorjeta(address,uint256)",
   "event NoticiaCriada(address indexed noticia,address indexed autor,string titulo)",
-  "event Transfer(address indexed from,address indexed to,uint256 value)"
+  "event Transfer(address indexed from,address indexed to,uint256 value)",
+  "event GorjetaEnviada(address indexed noticia,address indexed remetente,address indexed autor,uint256 quantidade)"
 ];
 const noticiaAbi = [
   "function titulo() view returns (string)", "function conteudo() view returns (string)",
@@ -40,7 +41,7 @@ export function Dapp() {
   const [addressInput, setAddressInput] = useState(portalAddress);
   const [selectedContractAddress, setSelectedContractAddress] = useState("");
   const [portal, setPortal] = useState();
-  const [token, setToken] = useState({ name: "Portal", symbol: "PORTAL", decimals: 18 });
+  const [token, setToken] = useState({ name: "Pulitzer", symbol: "PORTAL", decimals: 18 });
   const [balance, setBalance] = useState("0");
   const [supply, setSupply] = useState("0");
   const [owner, setOwner] = useState("");
@@ -63,9 +64,10 @@ export function Dapp() {
     const c = new ethers.Contract(address, portalAbi, user);
     const activeAccount = await user.getAddress();
     const network = await p.getNetwork();
-    const [name, symbol, decimals, bal, total, contractOwner, count, created, transfers] = await Promise.all([
+    const [name, symbol, decimals, bal, total, contractOwner, count, created, transfers, tips] = await Promise.all([
       c.name(), c.symbol(), c.decimals(), c.balanceOf(activeAccount), c.totalSupply(), c.owner(),
-      c.totalNoticias(), c.queryFilter(c.filters.NoticiaCriada()), c.queryFilter(c.filters.Transfer())
+      c.totalNoticias(), c.queryFilter(c.filters.NoticiaCriada()), c.queryFilter(c.filters.Transfer()),
+      c.queryFilter(c.filters.GorjetaEnviada())
     ]);
     const items = await Promise.all(Array.from({ length: count.toNumber() }, async (_, i) => {
       const newsAddress = await c.noticiaPorIndice(i);
@@ -87,6 +89,7 @@ export function Dapp() {
     setActivities([
       ...created.map(e => ({ type: "Notícia criada", detail: e.args.titulo, address: e.args.noticia, block: e.blockNumber })),
       ...transfers.filter(e => e.args.from === ethers.constants.AddressZero).map(e => ({ type: "Tokens emitidos", detail: `${ethers.utils.formatUnits(e.args.value, decimals)} ${symbol}`, address: e.args.to, block: e.blockNumber })),
+      ...tips.map(e => ({ type: "Gorjeta enviada", detail: `${ethers.utils.formatUnits(e.args.quantidade, decimals)} ${symbol}`, address: e.args.autor, block: e.blockNumber })),
       ...items.flatMap(item => item.ratings.map(r => ({ type: "Notícia avaliada", detail: `${r.grade} de 5 estrelas`, address: item.address, block: r.block })))
     ].sort((a,b) => b.block-a.block).slice(0, 20));
   }, []);
@@ -119,8 +122,8 @@ export function Dapp() {
         throw new Error("Não há contrato neste endereço na rede atual. Confira a rede da carteira e o endereço implantado.");
       }
       const contract = new ethers.Contract(address, portalAbi, p);
-      if (await contract.name() !== "Portal") {
-        throw new Error("O endereço informado não corresponde a um contrato Portal.");
+      if (await contract.name() !== "Pulitzer") {
+        throw new Error("O endereço informado não corresponde ao contrato Portal com o token Pulitzer.");
       }
       setSelectedContractAddress(address);
       setNotice("Contrato Portal conectado. Agora conecte sua carteira.");
@@ -209,37 +212,28 @@ export function Dapp() {
     const fields = new FormData(form);
     if (await transact(() => portal.criarNoticia(fields.get("title"), fields.get("content")))) form.reset();
   }
-  async function submitTransfer(e) {
+  async function submitTip(e, item) {
     e.preventDefault();
     if (transactionLock.current) return;
     setError(""); setNotice(""); setTxHash("");
     const form = e.currentTarget;
     const fields = new FormData(form);
-    const to = String(fields.get("to")).trim();
-    if (!ethers.utils.isAddress(to)) {
-      setError("Informe um endereço de carteira válido.");
+    let amount;
+    try {
+      amount = ethers.utils.parseUnits(String(fields.get("amount")), token.decimals);
+    } catch (e) {
+      setError(readError(e));
       return;
     }
-    try {
-      const amount = ethers.utils.parseUnits(String(fields.get("amount")), token.decimals);
-      if (await transact(() => portal.transfer(to, amount))) form.reset();
-    } catch (e) { setError(readError(e)); }
-  }
-  async function submitMint(e) {
-    e.preventDefault();
-    if (transactionLock.current) return;
-    setError(""); setNotice(""); setTxHash("");
-    const form = e.currentTarget;
-    const fields = new FormData(form);
-    const to = String(fields.get("to")).trim();
-    if (!ethers.utils.isAddress(to)) {
-      setError("Informe um endereço de carteira válido.");
+    if (amount.lte(0)) {
+      setError("A gorjeta precisa ser maior que zero.");
       return;
     }
-    try {
-      const amount = ethers.utils.parseUnits(String(fields.get("amount")), token.decimals);
-      if (await transact(() => portal.mint(to, amount))) form.reset();
-    } catch (e) { setError(readError(e)); }
+    if (amount.gt(ethers.utils.parseUnits(balance, token.decimals))) {
+      setError(`Saldo insuficiente. Seu saldo é ${balance} ${token.symbol}.`);
+      return;
+    }
+    if (await transact(() => portal.darGorjeta(item.address, amount))) form.reset();
   }
   function readError(e) { return e?.error?.message || e?.data?.message || e?.reason || e?.message || "Falha na transação"; }
   const isOwner = account && owner && account.toLowerCase() === owner.toLowerCase();
@@ -276,22 +270,13 @@ export function Dapp() {
         <article className="stat-card"><span>Oferta total</span><strong>{Number(supply).toLocaleString("pt-BR", {maximumFractionDigits: 2})} <small>{token.symbol}</small></strong></article>
         <article className="stat-card"><span>Notícias publicadas</span><strong>{news.length.toString().padStart(2,"0")}</strong></article>
       </section>
-      <div className="content-grid"><section className="panel"><div className="section-heading"><div><span className="eyebrow">NOVA PUBLICAÇÃO</span><h2>Compartilhe uma notícia</h2></div></div>
+      <section className="panel"><div className="section-heading"><div><span className="eyebrow">NOVA PUBLICAÇÃO</span><h2>Compartilhe uma notícia</h2></div></div>
         <form onSubmit={submitNews}>
           <label>Título<input name="title" maxLength="160" placeholder="Um título claro e direto" required /></label>
           <label>Conteúdo<textarea name="content" rows="5" placeholder="Escreva o conteúdo da notícia…" required /></label>
           <button className="primary-button" type="submit" disabled={transactionPending}>{transactionPending ? "Publicando…" : "Publicar notícia"} <span>↗</span></button>
         </form>
       </section>
-      <section className="panel"><div className="section-heading"><div><span className="eyebrow">TOKEN DO PORTAL</span><h2>Transferir {token.symbol}</h2></div></div>
-        <form onSubmit={submitTransfer}>
-          <label>Carteira de destino<input name="to" placeholder="0x…" required /></label><label>Quantidade<input name="amount" type="number" min="0" step="any" placeholder="0.00" required /></label>
-          <button className="secondary-button" type="submit" disabled={transactionPending}>{transactionPending ? "Enviando…" : "Enviar tokens"}</button>
-        </form>
-        {isOwner && <form className="mint-form" onSubmit={submitMint}>
-          <h3>Emitir tokens <span>OWNER</span></h3><label>Carteira<input name="to" placeholder="0x…" required /></label><label>Quantidade<input name="amount" type="number" min="0" step="any" required /></label><button className="secondary-button" type="submit" disabled={transactionPending}>{transactionPending ? "Emitindo…" : "Emitir"}</button>
-        </form>}
-      </section></div>
       {transactionPending && !txHash && <div className="notice pending">Confirme a transação na carteira…</div>}
       {txHash && <div className={`notice ${notice === "Transação confirmada." ? "success" : transactionPending ? "pending" : "error"}`}>
         {notice === "Transação confirmada." ? "Transação confirmada: " : transactionPending ? "Transação enviada; aguardando confirmação: " : "Transação não confirmada: "}
@@ -308,6 +293,13 @@ export function Dapp() {
             ? <small className="voted-label">Você não pode avaliar sua própria notícia</small>
             : item.rated && <small className="voted-label">Você já avaliou esta notícia</small>}
           {!!item.ratings.length && <details><summary>Ver avaliações registradas ({item.ratings.length})</summary>{item.ratings.map((r,i)=><p className="rating-record" key={`${r.voter}-${i}`}>{r.voter.slice(0,6)}…{r.voter.slice(-4)} — {r.grade}★ <small>bloco {r.block}</small></p>)}</details>}
+          {item.author.toLowerCase() !== account.toLowerCase()
+            ? <form className="tip-form" onSubmit={e=>submitTip(e,item)}>
+                <label>Gorjeta para o autor ({token.symbol})<input name="amount" type="number" min="0" step="any" placeholder="0.00" required /></label>
+                <small>Seu saldo: {Number(balance).toLocaleString("pt-BR", {maximumFractionDigits: 4})} {token.symbol}</small>
+                <button className="secondary-button" type="submit" disabled={transactionPending}>{transactionPending ? "Enviando gorjeta…" : "Dar gorjeta"}</button>
+              </form>
+            : <small className="voted-label">Você não pode dar gorjeta para sua própria notícia</small>}
           <details className="contract-details"><summary>Dados on-chain</summary><code>{item.address}</code></details>
         </article>)}</div>}
       </section>

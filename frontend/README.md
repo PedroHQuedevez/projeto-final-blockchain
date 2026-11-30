@@ -12,9 +12,9 @@ No Hardhat local, importe uma das contas exibidas pelo comando `npx hardhat node
 
 ## Funcionalidades
 
-- Saldo e oferta total do ERC20 `PORTAL`, transferência e emissão de tokens para o owner.
+- Saldo e oferta total do token Pulitzer (`PORTAL`) e gorjetas para autores de notícias.
 - Publicação de notícias e listagem com autor e endereço do contrato clonado.
 - Avaliações de 1 a 5 estrelas, uma por carteira em cada notícia, com média e histórico dos votos.
-- Histórico indexado dos eventos `NoticiaCriada`, `NoticiaAvaliada` e de emissão ERC20 consultando os logs da rede.
+- Histórico indexado dos eventos `NoticiaCriada`, `NoticiaAvaliada`, `GorjetaEnviada` e de emissão de tokens consultando os logs da rede.
 
 O endereço do Portal fica salvo no armazenamento local do navegador. A aplicação usa a rede selecionada na carteira e lê os eventos desde o início do histórico disponível no RPC.

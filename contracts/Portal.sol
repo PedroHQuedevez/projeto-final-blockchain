@@ -90,9 +90,9 @@ library Clones {
     }
 }
 
-/** Portal token and article factory. */
+/** Portal news factory and Pulitzer token. */
 contract Portal is OwnableInitializable {
-    string public constant name = "Portal";
+    string public constant name = "Pulitzer";
     string public constant symbol = "PORTAL";
     uint8 public constant decimals = 18;
     uint256 public totalSupply;
@@ -101,10 +101,12 @@ contract Portal is OwnableInitializable {
 
     address public noticiaTemplate;
     address[] private _noticias;
+    mapping(address => bool) private _noticiaDoPortal;
 
     event Transfer(address indexed from, address indexed to, uint256 value);
     event Approval(address indexed owner, address indexed spender, uint256 value);
     event NoticiaCriada(address indexed noticia, address indexed autor, string titulo);
+    event GorjetaEnviada(address indexed noticia, address indexed remetente, address indexed autor, uint256 quantidade);
 
     constructor() {
         _initializeOwner(msg.sender);
@@ -135,7 +137,17 @@ contract Portal is OwnableInitializable {
         noticia = Clones.clone(noticiaTemplate);
         Noticia(noticia).initialize(titulo, conteudo, msg.sender);
         _noticias.push(noticia);
+        _noticiaDoPortal[noticia] = true;
         emit NoticiaCriada(noticia, msg.sender, titulo);
+    }
+
+    function darGorjeta(address noticia, uint256 quantidade) external {
+        require(_noticiaDoPortal[noticia], "Noticia invalida");
+        require(quantidade > 0, "Gorjeta deve ser maior que zero");
+        address autor = Noticia(noticia).autor();
+        require(msg.sender != autor, "Autor nao pode dar gorjeta a si mesmo");
+        _transfer(msg.sender, autor, quantidade);
+        emit GorjetaEnviada(noticia, msg.sender, autor, quantidade);
     }
 
     function totalNoticias() external view returns (uint256) { return _noticias.length; }

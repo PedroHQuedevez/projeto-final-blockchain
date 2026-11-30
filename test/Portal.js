@@ -2,7 +2,7 @@ const { expect } = require("chai");
 
 describe("Portal news ratings", function () {
   async function deployPortalWithNews() {
-    const [, author, reader] = await ethers.getSigners();
+    const [owner, author, reader] = await ethers.getSigners();
     const Portal = await ethers.getContractFactory("Portal");
     const portal = await Portal.deploy();
     await portal.deployed();
@@ -11,8 +11,17 @@ describe("Portal news ratings", function () {
     const newsAddress = await portal.noticiaPorIndice(0);
     const news = await ethers.getContractAt("Noticia", newsAddress);
 
-    return { news, author, reader };
+    return { portal, news, newsAddress, owner, author, reader };
   }
+
+  it("uses Pulitzer as the token name and keeps PORTAL as its symbol", async function () {
+    const Portal = await ethers.getContractFactory("Portal");
+    const portal = await Portal.deploy();
+    await portal.deployed();
+
+    expect(await portal.name()).to.equal("Pulitzer");
+    expect(await portal.symbol()).to.equal("PORTAL");
+  });
 
   it("blocks the author from rating their own news", async function () {
     const { news, author } = await deployPortalWithNews();
@@ -28,5 +37,30 @@ describe("Portal news ratings", function () {
       .to.emit(news, "NoticiaAvaliada")
       .withArgs(news.address, reader.address, 4);
     expect(await news.totalVotos()).to.equal(ethers.BigNumber.from(1));
+  });
+
+  it("transfers a tip to the news author and emits an event", async function () {
+    const { portal, newsAddress, owner, author } = await deployPortalWithNews();
+    const amount = ethers.utils.parseEther("1.5");
+
+    await expect(portal.darGorjeta(newsAddress, amount))
+      .to.emit(portal, "GorjetaEnviada")
+      .withArgs(newsAddress, owner.address, author.address, amount);
+    expect(await portal.balanceOf(owner.address)).to.equal(ethers.utils.parseEther("999998.5"));
+    expect(await portal.balanceOf(author.address)).to.equal(amount);
+  });
+
+  it("rejects tips to addresses that are not Portal news", async function () {
+    const { portal } = await deployPortalWithNews();
+
+    await expect(portal.darGorjeta(ethers.constants.AddressZero, 1))
+      .to.be.revertedWith("Noticia invalida");
+  });
+
+  it("rejects tips from the article author", async function () {
+    const { portal, newsAddress, author } = await deployPortalWithNews();
+
+    await expect(portal.connect(author).darGorjeta(newsAddress, 1))
+      .to.be.revertedWith("Autor nao pode dar gorjeta a si mesmo");
   });
 });
