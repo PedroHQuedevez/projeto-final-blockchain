@@ -13,8 +13,10 @@ No Hardhat local, importe uma das contas exibidas pelo comando `npx hardhat node
 ## Funcionalidades
 
 - Saldo e oferta total do token Pulitzer (`PORTAL`) e gorjetas para autores de notícias.
-- Publicação de notícias e listagem com autor e endereço do contrato clonado.
+- Publicação categorizada de notícias, filtro por categoria e listagem paginada (10 notícias por página, das mais recentes para as mais antigas) com autor e endereço do contrato clonado.
 - Avaliações de 1 a 5 estrelas, uma por carteira em cada notícia, com média e histórico dos votos.
 - Histórico indexado dos eventos `NoticiaCriada`, `NoticiaAvaliada`, `GorjetaEnviada` e de emissão de tokens consultando os logs da rede.
+
+As categorias on-chain são, nesta ordem: Geral, Política, Tecnologia, Ciência, Esportes e Cultura. Para incluir categorias novas, preserve os valores existentes do enum. Como a categoria faz parte do contrato da notícia, implante uma nova versão do Portal e conecte o frontend ao novo endereço.
 
 O endereço do Portal fica salvo no armazenamento local do navegador. A aplicação usa a rede selecionada na carteira e lê os eventos desde o início do histórico disponível no RPC.

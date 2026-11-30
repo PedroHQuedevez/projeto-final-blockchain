@@ -12,19 +12,22 @@ const explorerBases = {
   42161: "https://arbiscan.io",
   11155111: "https://sepolia.etherscan.io"
 };
+const categoryNames = ["Geral", "Política", "Tecnologia", "Ciência", "Esportes", "Cultura"];
+const NEWS_PAGE_SIZE = 5;
 const portalAbi = [
   "function name() view returns (string)", "function symbol() view returns (string)",
   "function decimals() view returns (uint8)", "function totalSupply() view returns (uint256)",
   "function balanceOf(address) view returns (uint256)",
-  "function criarNoticia(string,string) returns (address)", "function totalNoticias() view returns (uint256)",
+  "function criarNoticia(string,string,uint8) returns (address)", "function totalNoticias() view returns (uint256)",
   "function noticiaPorIndice(uint256) view returns (address)", "function noticiaTemplate() view returns (address)",
   "function owner() view returns (address)", "function darGorjeta(address,uint256)",
-  "event NoticiaCriada(address indexed noticia,address indexed autor,string titulo)",
+  "event NoticiaCriada(address indexed noticia,address indexed autor,uint8 indexed categoria,string titulo)",
   "event Transfer(address indexed from,address indexed to,uint256 value)",
   "event GorjetaEnviada(address indexed noticia,address indexed remetente,address indexed autor,uint256 quantidade)"
 ];
 const noticiaAbi = [
   "function titulo() view returns (string)", "function conteudo() view returns (string)",
+  "function categoria() view returns (uint8)",
   "function autor() view returns (address)", "function totalVotos() view returns (uint256)",
   "function somaAvaliacoes() view returns (uint256)", "function jaAvaliou(address) view returns (bool)",
   "function avaliar(uint8)", "function mediaAvaliacoes() view returns (uint256)",
@@ -46,6 +49,11 @@ export function Dapp() {
   const [supply, setSupply] = useState("0");
   const [owner, setOwner] = useState("");
   const [news, setNews] = useState([]);
+  const [totalNews, setTotalNews] = useState(0);
+  const [matchingNewsCount, setMatchingNewsCount] = useState(0);
+  const [newsPage, setNewsPage] = useState(0);
+  const [loadingNews, setLoadingNews] = useState(false);
+  const [categoryFilter, setCategoryFilter] = useState("all");
   const [activities, setActivities] = useState([]);
   const [txHash, setTxHash] = useState("");
   const [error, setError] = useState("");
@@ -56,42 +64,58 @@ export function Dapp() {
   const [transactionPending, setTransactionPending] = useState(false);
   const transactionLock = useRef(false);
 
-  const load = useCallback(async (p, user, address) => {
-    if (!ethers.utils.isAddress(address)) throw new Error("Informe o endereço válido do contrato Portal.");
-    if (await p.getCode(address) === "0x") {
-      throw new Error("Não há contrato neste endereço na rede atual. Confira a rede da carteira e o endereço do Portal implantado.");
-    }
-    const c = new ethers.Contract(address, portalAbi, user);
-    const activeAccount = await user.getAddress();
-    const network = await p.getNetwork();
-    const [name, symbol, decimals, bal, total, contractOwner, count, created, transfers, tips] = await Promise.all([
-      c.name(), c.symbol(), c.decimals(), c.balanceOf(activeAccount), c.totalSupply(), c.owner(),
-      c.totalNoticias(), c.queryFilter(c.filters.NoticiaCriada()), c.queryFilter(c.filters.Transfer()),
-      c.queryFilter(c.filters.GorjetaEnviada())
-    ]);
-    const items = await Promise.all(Array.from({ length: count.toNumber() }, async (_, i) => {
-      const newsAddress = await c.noticiaPorIndice(i);
-      const n = new ethers.Contract(newsAddress, noticiaAbi, user);
-      const [title, content, author, votes, sum, rated] = await Promise.all([
-        n.titulo(), n.conteudo(), n.autor(), n.totalVotos(), n.somaAvaliacoes(), n.jaAvaliou(activeAccount)
+  const load = useCallback(async (p, user, address, requestedPage = 0, requestedCategory = "all") => {
+    setLoadingNews(true);
+    try {
+      if (!ethers.utils.isAddress(address)) throw new Error("Informe o endereço válido do contrato Portal.");
+      if (await p.getCode(address) === "0x") {
+        throw new Error("Não há contrato neste endereço na rede atual. Confira a rede da carteira e o endereço do Portal implantado.");
+      }
+      const c = new ethers.Contract(address, portalAbi, user);
+      const activeAccount = await user.getAddress();
+      const network = await p.getNetwork();
+      const [name, symbol, decimals, bal, total, contractOwner, count, created, transfers, tips] = await Promise.all([
+        c.name(), c.symbol(), c.decimals(), c.balanceOf(activeAccount), c.totalSupply(), c.owner(),
+        c.totalNoticias(), c.queryFilter(c.filters.NoticiaCriada()), c.queryFilter(c.filters.Transfer()),
+        c.queryFilter(c.filters.GorjetaEnviada())
       ]);
-      const ratings = await n.queryFilter(n.filters.NoticiaAvaliada());
-      return { address: newsAddress, title, content, author, votes: votes.toNumber(), sum: sum.toNumber(), rated,
-        ratings: ratings.map(e => ({ voter: e.args.avaliador, grade: e.args.nota, block: e.blockNumber })) };
-    }));
-    setProvider(p); setSigner(user); setPortal(c); setAccount(activeAccount);
-    setChainId(network.chainId);
-    setWalletAccounts(await p.listAccounts());
-    setPortalAddress(address); setAddressInput(address); localStorage.setItem("portalAddress", address);
-    setToken({ name, symbol, decimals }); setBalance(ethers.utils.formatUnits(bal, decimals));
-    setSupply(ethers.utils.formatUnits(total, decimals)); setOwner(contractOwner);
-    setNews(items.reverse());
-    setActivities([
-      ...created.map(e => ({ type: "Notícia criada", detail: e.args.titulo, address: e.args.noticia, block: e.blockNumber })),
-      ...transfers.filter(e => e.args.from === ethers.constants.AddressZero).map(e => ({ type: "Tokens emitidos", detail: `${ethers.utils.formatUnits(e.args.value, decimals)} ${symbol}`, address: e.args.to, block: e.blockNumber })),
-      ...tips.map(e => ({ type: "Gorjeta enviada", detail: `${ethers.utils.formatUnits(e.args.quantidade, decimals)} ${symbol}`, address: e.args.autor, block: e.blockNumber })),
-      ...items.flatMap(item => item.ratings.map(r => ({ type: "Notícia avaliada", detail: `${r.grade} de 5 estrelas`, address: item.address, block: r.block })))
-    ].sort((a,b) => b.block-a.block).slice(0, 20));
+      const matchingEntries = requestedCategory === "all"
+        ? null
+        : created.filter(e => Number(e.args.categoria) === Number(requestedCategory));
+      const newsCount = matchingEntries ? matchingEntries.length : count.toNumber();
+      const lastPage = Math.max(0, Math.ceil(newsCount / NEWS_PAGE_SIZE) - 1);
+      const page = Math.min(Math.max(0, Math.floor(requestedPage)), lastPage);
+      const endIndex = newsCount - page * NEWS_PAGE_SIZE;
+      const startIndex = Math.max(0, endIndex - NEWS_PAGE_SIZE);
+      const indexes = Array.from({ length: endIndex - startIndex }, (_, i) => endIndex - i - 1);
+      const addresses = matchingEntries
+        ? matchingEntries.slice(startIndex, endIndex).reverse().map(e => e.args.noticia)
+        : await Promise.all(indexes.map(i => c.noticiaPorIndice(i)));
+      const items = await Promise.all(addresses.map(async newsAddress => {
+        const n = new ethers.Contract(newsAddress, noticiaAbi, user);
+        const [title, content, author, votes, sum, rated, category] = await Promise.all([
+          n.titulo(), n.conteudo(), n.autor(), n.totalVotos(), n.somaAvaliacoes(), n.jaAvaliou(activeAccount), n.categoria()
+        ]);
+        const ratings = await n.queryFilter(n.filters.NoticiaAvaliada());
+        return { address: newsAddress, title, content, author, category, votes: votes.toNumber(), sum: sum.toNumber(), rated,
+          ratings: ratings.map(e => ({ voter: e.args.avaliador, grade: e.args.nota, block: e.blockNumber })) };
+      }));
+      setProvider(p); setSigner(user); setPortal(c); setAccount(activeAccount);
+      setChainId(network.chainId);
+      setWalletAccounts(await p.listAccounts());
+      setPortalAddress(address); setAddressInput(address); localStorage.setItem("portalAddress", address);
+      setToken({ name, symbol, decimals }); setBalance(ethers.utils.formatUnits(bal, decimals));
+      setSupply(ethers.utils.formatUnits(total, decimals)); setOwner(contractOwner);
+      setTotalNews(count.toNumber()); setMatchingNewsCount(newsCount); setNewsPage(page); setNews(items);
+      setActivities([
+        ...created.map(e => ({ type: "Notícia criada", detail: `${e.args.titulo} · ${categoryNames[e.args.categoria]}`, address: e.args.noticia, block: e.blockNumber })),
+        ...transfers.filter(e => e.args.from === ethers.constants.AddressZero).map(e => ({ type: "Tokens emitidos", detail: `${ethers.utils.formatUnits(e.args.value, decimals)} ${symbol}`, address: e.args.to, block: e.blockNumber })),
+        ...tips.map(e => ({ type: "Gorjeta enviada", detail: `${ethers.utils.formatUnits(e.args.quantidade, decimals)} ${symbol}`, address: e.args.autor, block: e.blockNumber })),
+        ...items.flatMap(item => item.ratings.map(r => ({ type: "Notícia avaliada", detail: `${r.grade} de 5 estrelas`, address: item.address, block: r.block })))
+      ].sort((a,b) => b.block-a.block).slice(0, 20));
+    } finally {
+      setLoadingNews(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -99,12 +123,12 @@ export function Dapp() {
     const onAccounts = async accounts => {
       setWalletAccounts(accounts);
       if (!accounts.length) { setAccount(""); setPortal(undefined); setSigner(undefined); return; }
-      try { const p = new ethers.providers.Web3Provider(window.ethereum); await load(p, p.getSigner(accounts[0]), portalAddress); } catch (e) { setError(e.message); }
+      try { const p = new ethers.providers.Web3Provider(window.ethereum); await load(p, p.getSigner(accounts[0]), portalAddress, newsPage, categoryFilter); } catch (e) { setError(e.message); }
     };
     const onChain = () => window.location.reload();
     window.ethereum.on("accountsChanged", onAccounts); window.ethereum.on("chainChanged", onChain);
     return () => { window.ethereum.removeListener("accountsChanged", onAccounts); window.ethereum.removeListener("chainChanged", onChain); };
-  }, [load, portalAddress]);
+  }, [load, portalAddress, newsPage, categoryFilter]);
 
   async function connectContract() {
     const address = addressInput.trim();
@@ -144,7 +168,7 @@ export function Dapp() {
       const p = new ethers.providers.Web3Provider(window.ethereum);
       const accounts = await p.send("eth_requestAccounts", []);
       if (!accounts.length) throw new Error("Nenhuma carteira foi autorizada.");
-      await load(p, p.getSigner(accounts[0]), selectedContractAddress);
+      await load(p, p.getSigner(accounts[0]), selectedContractAddress, newsPage, categoryFilter);
     } catch (e) { setError(readError(e)); }
     finally { setConnecting(false); }
   }
@@ -158,7 +182,7 @@ export function Dapp() {
       if (!accounts.some(connected => connected.toLowerCase() === address.toLowerCase())) {
         throw new Error("Essa carteira não está autorizada para este aplicativo. Use “Trocar carteira” para autorizá-la.");
       }
-      await load(p, p.getSigner(address), portalAddress);
+      await load(p, p.getSigner(address), portalAddress, newsPage, categoryFilter);
     } catch (e) { setError(readError(e)); }
     finally { setSwitchingWallet(false); }
   }
@@ -176,11 +200,11 @@ export function Dapp() {
       if (!accounts.length) throw new Error("Nenhuma carteira foi autorizada.");
       setWalletAccounts(accounts);
       const nextAccount = accounts.find(connected => connected.toLowerCase() === account.toLowerCase()) || accounts[0];
-      await load(p, p.getSigner(nextAccount), portalAddress);
+      await load(p, p.getSigner(nextAccount), portalAddress, newsPage, categoryFilter);
     } catch (e) { setError(readError(e)); }
     finally { setSwitchingWallet(false); }
   }
-  async function transact(action) {
+  async function transact(action, pageAfterTransaction = newsPage) {
     if (transactionLock.current) return false;
     transactionLock.current = true;
     setTransactionPending(true);
@@ -191,7 +215,7 @@ export function Dapp() {
       await tx.wait();
       setNotice("Transação confirmada.");
       try {
-        await load(provider, signer, portalAddress);
+        await load(provider, signer, portalAddress, pageAfterTransaction, categoryFilter);
       } catch (refreshError) {
         setError(`Transação confirmada, mas não foi possível atualizar os dados: ${readError(refreshError)}`);
       }
@@ -210,7 +234,12 @@ export function Dapp() {
     if (transactionLock.current) return;
     const form = e.currentTarget;
     const fields = new FormData(form);
-    if (await transact(() => portal.criarNoticia(fields.get("title"), fields.get("content")))) form.reset();
+    const category = Number(fields.get("category"));
+    if (!Number.isInteger(category) || category < 0 || category >= categoryNames.length) {
+      setError("Selecione uma categoria válida.");
+      return;
+    }
+    if (await transact(() => portal.criarNoticia(fields.get("title"), fields.get("content"), category), 0)) form.reset();
   }
   async function submitTip(e, item) {
     e.preventDefault();
@@ -236,8 +265,17 @@ export function Dapp() {
     if (await transact(() => portal.darGorjeta(item.address, amount))) form.reset();
   }
   function readError(e) { return e?.error?.message || e?.data?.message || e?.reason || e?.message || "Falha na transação"; }
+  async function refreshNews(page = newsPage, category = categoryFilter) {
+    setError("");
+    try {
+      await load(provider, signer, portalAddress, page, category);
+    } catch (e) {
+      setError(readError(e));
+    }
+  }
   const isOwner = account && owner && account.toLowerCase() === owner.toLowerCase();
   const explorerBase = explorerBases[chainId];
+  const totalPages = Math.ceil(matchingNewsCount / NEWS_PAGE_SIZE);
 
   if (!window.ethereum) return <main className="portal-app"><section className="wallet-card"><h1>Portal de Notícias</h1><p>Instale ou habilite uma carteira Ethereum, como MetaMask, para continuar.</p></section></main>;
   return <main className="portal-app">
@@ -268,11 +306,14 @@ export function Dapp() {
       <section className="stats-grid">
         <article className="stat-card"><span>Saldo</span><strong>{Number(balance).toLocaleString("pt-BR", {maximumFractionDigits: 4})} <small>{token.symbol}</small></strong></article>
         <article className="stat-card"><span>Oferta total</span><strong>{Number(supply).toLocaleString("pt-BR", {maximumFractionDigits: 2})} <small>{token.symbol}</small></strong></article>
-        <article className="stat-card"><span>Notícias publicadas</span><strong>{news.length.toString().padStart(2,"0")}</strong></article>
+        <article className="stat-card"><span>Notícias publicadas</span><strong>{totalNews.toString().padStart(2,"0")}</strong></article>
       </section>
       <section className="panel"><div className="section-heading"><div><span className="eyebrow">NOVA PUBLICAÇÃO</span><h2>Compartilhe uma notícia</h2></div></div>
         <form onSubmit={submitNews}>
           <label>Título<input name="title" maxLength="160" placeholder="Um título claro e direto" required /></label>
+          <label>Categoria<select className="category-select" name="category" defaultValue="0" required>
+            {categoryNames.map((category, index) => <option value={index} key={category}>{category}</option>)}
+          </select></label>
           <label>Conteúdo<textarea name="content" rows="5" placeholder="Escreva o conteúdo da notícia…" required /></label>
           <button className="primary-button" type="submit" disabled={transactionPending}>{transactionPending ? "Publicando…" : "Publicar notícia"} <span>↗</span></button>
         </form>
@@ -283,9 +324,17 @@ export function Dapp() {
         {explorerBase ? <a href={`${explorerBase}/tx/${txHash}`} target="_blank" rel="noreferrer">{txHash.slice(0,18)}…</a> : <code>{txHash.slice(0,18)}…</code>}
       </div>}
       {notice && !txHash && <div className="notice success">{notice}</div>}{error && <div className="notice error" role="alert">{error}<button onClick={()=>setError("")}>×</button></div>}
-      <section className="news-section"><div className="section-heading"><div><span className="eyebrow">DA COMUNIDADE</span><h2>Últimas notícias</h2></div><button className="refresh-button" disabled={transactionPending} onClick={()=>load(provider,signer,portalAddress)}>↻ Atualizar</button></div>
-        {!news.length ? <div className="empty-state"><span>✳</span><h3>A primeira notícia começa aqui</h3><p>Publique uma notícia para iniciar a conversa.</p></div> : <div className="news-grid">{news.map(item=><article className="news-card" key={item.address}>
-          <div className="news-meta"><span className="tag">NOTÍCIA</span><span>{item.votes} {item.votes===1?"avaliação":"avaliações"}</span></div><h3>{item.title}</h3><p className="news-content">{item.content}</p>
+      <section className="news-section"><div className="section-heading"><div><span className="eyebrow">DA COMUNIDADE</span><h2>Últimas notícias</h2></div><div className="news-controls">
+        <select className="category-filter" aria-label="Filtrar notícias por categoria" value={categoryFilter} disabled={loadingNews || transactionPending} onChange={e=>{setCategoryFilter(e.target.value);refreshNews(0,e.target.value);}}>
+          <option value="all">Todas as categorias</option>
+          {categoryNames.map((category, index) => <option value={index} key={category}>{category}</option>)}
+        </select>
+        <button className="refresh-button" disabled={transactionPending || loadingNews} onClick={()=>refreshNews()}>↻ Atualizar</button>
+      </div></div>
+        {!totalNews ? <div className="empty-state"><span>✳</span><h3>A primeira notícia começa aqui</h3><p>Publique uma notícia para iniciar a conversa.</p></div>
+          : !news.length ? <div className="empty-state"><h3>Nenhuma notícia nesta categoria</h3></div>
+          : <div className="news-grid">{news.map(item=><article className="news-card" key={item.address}>
+          <div className="news-meta"><span className="tag">{categoryNames[item.category]}</span><span>{item.votes} {item.votes===1?"avaliação":"avaliações"}</span></div><h3>{item.title}</h3><p className="news-content">{item.content}</p>
           <div className="author-line">por <span>{item.author.slice(0,6)}…{item.author.slice(-4)}</span></div>
           <div className="rating-line"><span>Nota média</span><strong>{item.votes ? (item.sum/item.votes).toFixed(1) : "—"}<small> / 5</small></strong></div>
           <div className="rate-actions">{[1,2,3,4,5].map(n=><button disabled={transactionPending || item.rated || item.author.toLowerCase() === account.toLowerCase()} title={item.author.toLowerCase() === account.toLowerCase() ? "Você não pode avaliar sua própria notícia" : `${n} de 5`} key={n} onClick={()=>transact(()=>new ethers.Contract(item.address,noticiaAbi,signer).avaliar(n))}>{n}★</button>)}</div>
@@ -302,6 +351,11 @@ export function Dapp() {
             : <small className="voted-label">Você não pode dar gorjeta para sua própria notícia</small>}
           <details className="contract-details"><summary>Dados on-chain</summary><code>{item.address}</code></details>
         </article>)}</div>}
+        {totalPages > 1 && <nav className="news-pagination" aria-label="Paginação das notícias">
+          <button className="refresh-button" disabled={newsPage === 0 || loadingNews || transactionPending} onClick={() => refreshNews(newsPage - 1)}>← Mais recentes</button>
+          <span aria-live="polite">{loadingNews ? "Carregando notícias…" : `Página ${newsPage + 1} de ${totalPages}`}</span>
+          <button className="refresh-button" disabled={newsPage >= totalPages - 1 || loadingNews || transactionPending} onClick={() => refreshNews(newsPage + 1)}>Mais antigas →</button>
+        </nav>}
       </section>
       <section className="activity-section"><div className="section-heading"><div><span className="eyebrow">REGISTRO PÚBLICO</span><h2>Atividade on-chain</h2></div></div>
         {!activities.length ? <p className="muted">Os eventos de criação e emissão aparecerão aqui.</p> : <div className="activity-list">{activities.map((a,i)=><div className="activity-row" key={`${a.block}-${i}`}><span className="activity-icon">{a.type === "Notícia criada" ? "✎" : "↗"}</span><div><strong>{a.type}</strong><p>{a.detail}</p></div>{explorerBase ? <a href={`${explorerBase}/address/${a.address}`} target="_blank" rel="noreferrer">{a.address.slice(0,6)}…{a.address.slice(-4)}</a> : <code>{a.address.slice(0,6)}…{a.address.slice(-4)}</code>}<small>bloco {a.block}</small></div>)}</div>}

@@ -33,6 +33,8 @@ abstract contract OwnableInitializable is Initializable {
 
 /** A single article instance. Its implementation constructor is disabled. */
 contract Noticia is Initializable {
+    enum Categoria { Geral, Politica, Tecnologia, Ciencia, Esportes, Cultura }
+
     string public titulo;
     string public conteudo;
     address public portal;
@@ -40,6 +42,7 @@ contract Noticia is Initializable {
     uint256 public totalVotos;
     uint256 public somaAvaliacoes;
     mapping(address => bool) public jaAvaliou;
+    Categoria public categoria;
 
     event NoticiaAvaliada(address indexed noticia, address indexed avaliador, uint8 nota);
 
@@ -50,7 +53,8 @@ contract Noticia is Initializable {
     function initialize(
         string calldata titulo_,
         string calldata conteudo_,
-        address autor_
+        address autor_,
+        Categoria categoria_
     ) external initializer {
         require(bytes(titulo_).length > 0, "Titulo obrigatorio");
         require(autor_ != address(0), "Autor invalido");
@@ -58,6 +62,7 @@ contract Noticia is Initializable {
         conteudo = conteudo_;
         autor = autor_;
         portal = msg.sender;
+        categoria = categoria_;
     }
 
     function avaliar(uint8 nota) external {
@@ -105,7 +110,7 @@ contract Portal is OwnableInitializable {
 
     event Transfer(address indexed from, address indexed to, uint256 value);
     event Approval(address indexed owner, address indexed spender, uint256 value);
-    event NoticiaCriada(address indexed noticia, address indexed autor, string titulo);
+    event NoticiaCriada(address indexed noticia, address indexed autor, uint8 indexed categoria, string titulo);
     event GorjetaEnviada(address indexed noticia, address indexed remetente, address indexed autor, uint256 quantidade);
 
     constructor() {
@@ -133,12 +138,12 @@ contract Portal is OwnableInitializable {
         return true;
     }
 
-    function criarNoticia(string calldata titulo, string calldata conteudo) external returns (address noticia) {
+    function criarNoticia(string calldata titulo, string calldata conteudo, Noticia.Categoria categoria) external returns (address noticia) {
         noticia = Clones.clone(noticiaTemplate);
-        Noticia(noticia).initialize(titulo, conteudo, msg.sender);
+        Noticia(noticia).initialize(titulo, conteudo, msg.sender, categoria);
         _noticias.push(noticia);
         _noticiaDoPortal[noticia] = true;
-        emit NoticiaCriada(noticia, msg.sender, titulo);
+        emit NoticiaCriada(noticia, msg.sender, uint8(categoria), titulo);
     }
 
     function darGorjeta(address noticia, uint256 quantidade) external {

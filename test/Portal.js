@@ -7,7 +7,7 @@ describe("Portal news ratings", function () {
     const portal = await Portal.deploy();
     await portal.deployed();
 
-    await portal.connect(author).criarNoticia("Título", "Conteúdo");
+    await portal.connect(author).criarNoticia("Título", "Conteúdo", 2);
     const newsAddress = await portal.noticiaPorIndice(0);
     const news = await ethers.getContractAt("Noticia", newsAddress);
 
@@ -21,6 +21,34 @@ describe("Portal news ratings", function () {
 
     expect(await portal.name()).to.equal("Pulitzer");
     expect(await portal.symbol()).to.equal("PORTAL");
+  });
+
+  it("stores the selected category on the cloned news", async function () {
+    const { news } = await deployPortalWithNews();
+
+    expect(await news.categoria()).to.equal(2);
+  });
+
+  it("emits the selected category when creating news", async function () {
+    const [author] = await ethers.getSigners();
+    const Portal = await ethers.getContractFactory("Portal");
+    const portal = await Portal.deploy();
+    await portal.deployed();
+    const tx = await portal.connect(author).criarNoticia("Tecnologia", "Conteúdo", 2);
+    const newsAddress = await portal.noticiaPorIndice(0);
+
+    await expect(tx)
+      .to.emit(portal, "NoticiaCriada")
+      .withArgs(newsAddress, author.address, 2, "Tecnologia");
+  });
+
+  it("rejects category values outside the predefined list", async function () {
+    const Portal = await ethers.getContractFactory("Portal");
+    const portal = await Portal.deploy();
+    await portal.deployed();
+    const [, author] = await ethers.getSigners();
+
+    await expect(portal.connect(author).criarNoticia("Inválida", "Conteúdo", 6)).to.be.reverted;
   });
 
   it("blocks the author from rating their own news", async function () {
