@@ -44,9 +44,10 @@ export function Dapp() {
   const [addressInput, setAddressInput] = useState(portalAddress);
   const [selectedContractAddress, setSelectedContractAddress] = useState("");
   const [portal, setPortal] = useState();
-  const [token, setToken] = useState({ name: "Pulitzer", symbol: "PORTAL", decimals: 18 });
+  const [token, setToken] = useState({ name: "Pulitzer", symbol: "Pulitzer", decimals: 18 });
   const [balance, setBalance] = useState("0");
   const [supply, setSupply] = useState("0");
+  const [myNewsCount, setMyNewsCount] = useState(0);
   const [owner, setOwner] = useState("");
   const [news, setNews] = useState([]);
   const [totalNews, setTotalNews] = useState(0);
@@ -79,6 +80,9 @@ export function Dapp() {
         c.totalNoticias(), c.queryFilter(c.filters.NoticiaCriada()), c.queryFilter(c.filters.Transfer()),
         c.queryFilter(c.filters.GorjetaEnviada())
       ]);
+      if (name !== "Pulitzer" || symbol !== "Pulitzer") {
+        throw new Error("Este contrato ainda não usa o nome e símbolo Pulitzer. Implante a versão atualizada e conecte o novo endereço.");
+      }
       const matchingEntries = requestedCategory === "all"
         ? null
         : created.filter(e => Number(e.args.categoria) === Number(requestedCategory));
@@ -106,6 +110,7 @@ export function Dapp() {
       setPortalAddress(address); setAddressInput(address); localStorage.setItem("portalAddress", address);
       setToken({ name, symbol, decimals }); setBalance(ethers.utils.formatUnits(bal, decimals));
       setSupply(ethers.utils.formatUnits(total, decimals)); setOwner(contractOwner);
+      setMyNewsCount(created.filter(e => e.args.autor.toLowerCase() === activeAccount.toLowerCase()).length);
       setTotalNews(count.toNumber()); setMatchingNewsCount(newsCount); setNewsPage(page); setNews(items);
       setActivities([
         ...created.map(e => ({ type: "Notícia criada", detail: `${e.args.titulo} · ${categoryNames[e.args.categoria]}`, address: e.args.noticia, block: e.blockNumber })),
@@ -146,8 +151,9 @@ export function Dapp() {
         throw new Error("Não há contrato neste endereço na rede atual. Confira a rede da carteira e o endereço implantado.");
       }
       const contract = new ethers.Contract(address, portalAbi, p);
-      if (await contract.name() !== "Pulitzer") {
-        throw new Error("O endereço informado não corresponde ao contrato Portal com o token Pulitzer.");
+      const [name, symbol] = await Promise.all([contract.name(), contract.symbol()]);
+      if (name !== "Pulitzer" || symbol !== "Pulitzer") {
+        throw new Error("O endereço informado não corresponde ao contrato Portal com o nome e símbolo Pulitzer.");
       }
       setSelectedContractAddress(address);
       setNotice("Contrato Portal conectado. Agora conecte sua carteira.");
@@ -304,9 +310,9 @@ export function Dapp() {
       {notice && <div className="notice success" role="status">{notice}</div>}
     </section> : <>
       <section className="stats-grid">
-        <article className="stat-card"><span>Saldo</span><strong>{Number(balance).toLocaleString("pt-BR", {maximumFractionDigits: 4})} <small>{token.symbol}</small></strong></article>
-        <article className="stat-card"><span>Oferta total</span><strong>{Number(supply).toLocaleString("pt-BR", {maximumFractionDigits: 2})} <small>{token.symbol}</small></strong></article>
-        <article className="stat-card"><span>Notícias publicadas</span><strong>{totalNews.toString().padStart(2,"0")}</strong></article>
+        <article className="stat-card"><span title="Quantidade de Pulitzer na carteira conectada.">Saldo da carteira</span><strong>{Number(balance).toLocaleString("pt-BR", {maximumFractionDigits: 4})} <small>{token.symbol}</small></strong></article>
+        <article className="stat-card"><span title="Total de tokens emitidos pelo contrato, somando todas as carteiras. Não é um limite máximo.">Oferta total emitida</span><strong>{Number(supply).toLocaleString("pt-BR", {maximumFractionDigits: 2})} <small>{token.symbol}</small></strong></article>
+        <article className="stat-card"><span title="Notícias criadas pela carteira atualmente conectada.">Publicadas por você</span><strong>{myNewsCount.toString().padStart(2,"0")}</strong></article>
       </section>
       <section className="panel"><div className="section-heading"><div><span className="eyebrow">NOVA PUBLICAÇÃO</span><h2>Compartilhe uma notícia</h2></div></div>
         <form onSubmit={submitNews}>

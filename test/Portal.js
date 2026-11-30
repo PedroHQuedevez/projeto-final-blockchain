@@ -14,13 +14,13 @@ describe("Portal news ratings", function () {
     return { portal, news, newsAddress, owner, author, reader };
   }
 
-  it("uses Pulitzer as the token name and keeps PORTAL as its symbol", async function () {
+  it("uses Pulitzer as both the token name and symbol", async function () {
     const Portal = await ethers.getContractFactory("Portal");
     const portal = await Portal.deploy();
     await portal.deployed();
 
     expect(await portal.name()).to.equal("Pulitzer");
-    expect(await portal.symbol()).to.equal("PORTAL");
+    expect(await portal.symbol()).to.equal("Pulitzer");
   });
 
   it("stores the selected category on the cloned news", async function () {

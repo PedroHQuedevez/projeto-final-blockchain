@@ -98,7 +98,7 @@ library Clones {
 /** Portal news factory and Pulitzer token. */
 contract Portal is OwnableInitializable {
     string public constant name = "Pulitzer";
-    string public constant symbol = "PORTAL";
+    string public constant symbol = "Pulitzer";
     uint8 public constant decimals = 18;
     uint256 public totalSupply;
     mapping(address => uint256) public balanceOf;

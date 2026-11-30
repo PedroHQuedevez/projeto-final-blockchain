@@ -12,8 +12,8 @@ No Hardhat local, importe uma das contas exibidas pelo comando `npx hardhat node
 
 ## Funcionalidades
 
-- Saldo e oferta total do token Pulitzer (`PORTAL`) e gorjetas para autores de notícias.
-- Publicação categorizada de notícias, filtro por categoria e listagem paginada (10 notícias por página, das mais recentes para as mais antigas) com autor e endereço do contrato clonado.
+- Saldo da carteira conectada, oferta total emitida do Pulitzer, quantidade de notícias publicadas por essa carteira e gorjetas para autores.
+- Publicação categorizada de notícias, filtro por categoria e listagem paginada (5 notícias por página, das mais recentes para as mais antigas) com autor e endereço do contrato clonado.
 - Avaliações de 1 a 5 estrelas, uma por carteira em cada notícia, com média e histórico dos votos.
 - Histórico indexado dos eventos `NoticiaCriada`, `NoticiaAvaliada`, `GorjetaEnviada` e de emissão de tokens consultando os logs da rede.
 
