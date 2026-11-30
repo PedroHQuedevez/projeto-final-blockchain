@@ -40,11 +40,11 @@ contract Noticia is Initializable {
     address public portal;
     address public autor;
     uint256 public totalVotos;
-    uint256 public somaAvaliacoes;
+    int256 public somaAvaliacoes;
     mapping(address => bool) public jaAvaliou;
     Categoria public categoria;
 
-    event NoticiaAvaliada(address indexed noticia, address indexed avaliador, uint8 nota);
+    event NoticiaAvaliada(address indexed noticia, address indexed avaliador, int8 nota);
 
     constructor() {
         _initialized = true;
@@ -65,9 +65,9 @@ contract Noticia is Initializable {
         categoria = categoria_;
     }
 
-    function avaliar(uint8 nota) external {
+    function avaliar(int8 nota) external {
         require(msg.sender != autor, "Autor nao pode avaliar a propria noticia");
-        require(nota >= 1 && nota <= 5, "Nota deve ser de 1 a 5");
+        require(nota >= -5 && nota <= 5, "Nota deve ser de -5 a 5");
         require(!jaAvaliou[msg.sender], "Ja avaliou esta noticia");
         jaAvaliou[msg.sender] = true;
         totalVotos += 1;
@@ -75,9 +75,9 @@ contract Noticia is Initializable {
         emit NoticiaAvaliada(address(this), msg.sender, nota);
     }
 
-    function mediaAvaliacoes() external view returns (uint256) {
+    function mediaAvaliacoes() external view returns (int256) {
         if (totalVotos == 0) return 0;
-        return somaAvaliacoes / totalVotos;
+        return somaAvaliacoes / int256(totalVotos);
     }
 }
 

@@ -14,6 +14,7 @@ const explorerBases = {
 };
 const categoryNames = ["Geral", "Política", "Tecnologia", "Ciência", "Esportes", "Cultura"];
 const NEWS_PAGE_SIZE = 5;
+const formatRating = rating => rating > 0 ? `+${rating}` : `${rating}`;
 const portalAbi = [
   "function name() view returns (string)", "function symbol() view returns (string)",
   "function decimals() view returns (uint8)", "function totalSupply() view returns (uint256)",
@@ -29,9 +30,9 @@ const noticiaAbi = [
   "function titulo() view returns (string)", "function conteudo() view returns (string)",
   "function categoria() view returns (uint8)",
   "function autor() view returns (address)", "function totalVotos() view returns (uint256)",
-  "function somaAvaliacoes() view returns (uint256)", "function jaAvaliou(address) view returns (bool)",
-  "function avaliar(uint8)", "function mediaAvaliacoes() view returns (uint256)",
-  "event NoticiaAvaliada(address indexed noticia,address indexed avaliador,uint8 nota)"
+  "function somaAvaliacoes() view returns (int256)", "function jaAvaliou(address) view returns (bool)",
+  "function avaliar(int8)", "function mediaAvaliacoes() view returns (int256)",
+  "event NoticiaAvaliada(address indexed noticia,address indexed avaliador,int8 nota)"
 ];
 
 export function Dapp() {
@@ -116,7 +117,7 @@ export function Dapp() {
         ...created.map(e => ({ type: "Notícia criada", detail: `${e.args.titulo} · ${categoryNames[e.args.categoria]}`, address: e.args.noticia, block: e.blockNumber })),
         ...transfers.filter(e => e.args.from === ethers.constants.AddressZero).map(e => ({ type: "Tokens emitidos", detail: `${ethers.utils.formatUnits(e.args.value, decimals)} ${symbol}`, address: e.args.to, block: e.blockNumber })),
         ...tips.map(e => ({ type: "Gorjeta enviada", detail: `${ethers.utils.formatUnits(e.args.quantidade, decimals)} ${symbol}`, address: e.args.autor, block: e.blockNumber })),
-        ...items.flatMap(item => item.ratings.map(r => ({ type: "Notícia avaliada", detail: `${r.grade} de 5 estrelas`, address: item.address, block: r.block })))
+        ...items.flatMap(item => item.ratings.map(r => ({ type: "Notícia avaliada", detail: `Nota ${formatRating(r.grade)} / 5`, address: item.address, block: r.block })))
       ].sort((a,b) => b.block-a.block).slice(0, 20));
     } finally {
       setLoadingNews(false);
@@ -342,12 +343,20 @@ export function Dapp() {
           : <div className="news-grid">{news.map(item=><article className="news-card" key={item.address}>
           <div className="news-meta"><span className="tag">{categoryNames[item.category]}</span><span>{item.votes} {item.votes===1?"avaliação":"avaliações"}</span></div><h3>{item.title}</h3><p className="news-content">{item.content}</p>
           <div className="author-line">por <span>{item.author.slice(0,6)}…{item.author.slice(-4)}</span></div>
-          <div className="rating-line"><span>Nota média</span><strong>{item.votes ? (item.sum/item.votes).toFixed(1) : "—"}<small> / 5</small></strong></div>
-          <div className="rate-actions">{[1,2,3,4,5].map(n=><button disabled={transactionPending || item.rated || item.author.toLowerCase() === account.toLowerCase()} title={item.author.toLowerCase() === account.toLowerCase() ? "Você não pode avaliar sua própria notícia" : `${n} de 5`} key={n} onClick={()=>transact(()=>new ethers.Contract(item.address,noticiaAbi,signer).avaliar(n))}>{n}★</button>)}</div>
+          <div className="rating-line"><span>Média (−5 a +5)</span><strong>{item.votes ? (item.sum/item.votes).toFixed(1) : "—"}</strong></div>
+          <p className="rating-scale-hint">Use notas negativas para sinalizar conteúdo falso ou problemático; 0 é neutro.</p>
+          <div className="rate-actions">{Array.from({ length: 11 }, (_, i) => i - 5).map(n=><button
+            className={n < 0 ? "rating-negative" : n > 0 ? "rating-positive" : "rating-neutral"}
+            aria-label={`Avaliar com nota ${formatRating(n)}`}
+            disabled={transactionPending || item.rated || item.author.toLowerCase() === account.toLowerCase()}
+            title={item.author.toLowerCase() === account.toLowerCase() ? "Você não pode avaliar sua própria notícia" : n === 0 ? "Neutra" : n < 0 ? "Negativa" : "Positiva"}
+            key={n}
+            onClick={()=>transact(()=>new ethers.Contract(item.address,noticiaAbi,signer).avaliar(n))}
+          >{formatRating(n)}</button>)}</div>
           {item.author.toLowerCase() === account.toLowerCase()
             ? <small className="voted-label">Você não pode avaliar sua própria notícia</small>
             : item.rated && <small className="voted-label">Você já avaliou esta notícia</small>}
-          {!!item.ratings.length && <details><summary>Ver avaliações registradas ({item.ratings.length})</summary>{item.ratings.map((r,i)=><p className="rating-record" key={`${r.voter}-${i}`}>{r.voter.slice(0,6)}…{r.voter.slice(-4)} — {r.grade}★ <small>bloco {r.block}</small></p>)}</details>}
+          {!!item.ratings.length && <details><summary>Ver avaliações registradas ({item.ratings.length})</summary>{item.ratings.map((r,i)=><p className="rating-record" key={`${r.voter}-${i}`}>{r.voter.slice(0,6)}…{r.voter.slice(-4)} — nota {formatRating(r.grade)} <small>bloco {r.block}</small></p>)}</details>}
           {item.author.toLowerCase() !== account.toLowerCase()
             ? <form className="tip-form" onSubmit={e=>submitTip(e,item)}>
                 <label>Gorjeta para o autor ({token.symbol})<input name="amount" type="number" min="0" step="any" placeholder="0.00" required /></label>

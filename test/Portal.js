@@ -67,6 +67,35 @@ describe("Portal news ratings", function () {
     expect(await news.totalVotos()).to.equal(ethers.BigNumber.from(1));
   });
 
+  it("accepts negative ratings and calculates a negative average", async function () {
+    const { news, reader } = await deployPortalWithNews();
+
+    await expect(news.connect(reader).avaliar(-4))
+      .to.emit(news, "NoticiaAvaliada")
+      .withArgs(news.address, reader.address, -4);
+    expect(await news.somaAvaliacoes()).to.equal(ethers.BigNumber.from(-4));
+    expect(await news.mediaAvaliacoes()).to.equal(ethers.BigNumber.from(-4));
+  });
+
+  it("accepts a neutral rating of zero", async function () {
+    const { news, reader } = await deployPortalWithNews();
+
+    await expect(news.connect(reader).avaliar(0))
+      .to.emit(news, "NoticiaAvaliada")
+      .withArgs(news.address, reader.address, 0);
+    expect(await news.totalVotos()).to.equal(ethers.BigNumber.from(1));
+    expect(await news.mediaAvaliacoes()).to.equal(ethers.BigNumber.from(0));
+  });
+
+  it("rejects ratings outside the -5 to 5 range", async function () {
+    const { news, reader } = await deployPortalWithNews();
+
+    await expect(news.connect(reader).avaliar(-6))
+      .to.be.revertedWith("Nota deve ser de -5 a 5");
+    await expect(news.connect(reader).avaliar(6))
+      .to.be.revertedWith("Nota deve ser de -5 a 5");
+  });
+
   it("transfers a tip to the news author and emits an event", async function () {
     const { portal, newsAddress, owner, author } = await deployPortalWithNews();
     const amount = ethers.utils.parseEther("1.5");
