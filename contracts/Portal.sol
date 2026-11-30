@@ -61,6 +61,7 @@ contract Noticia is Initializable {
     }
 
     function avaliar(uint8 nota) external {
+        require(msg.sender != autor, "Autor nao pode avaliar a propria noticia");
         require(nota >= 1 && nota <= 5, "Nota deve ser de 1 a 5");
         require(!jaAvaliou[msg.sender], "Ja avaliou esta noticia");
         jaAvaliou[msg.sender] = true;

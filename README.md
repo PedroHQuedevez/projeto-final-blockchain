@@ -26,14 +26,16 @@ Once installed, let's run Hardhat's testing network:
 npx hardhat node
 ```
 
-Then, on a new terminal, go to the repository's root folder and run this to
-deploy your contract:
+Then, on a new terminal, go to the repository's root folder and deploy the
+Portal contract:
 
 ```sh
-npx hardhat run scripts/deploy.js --network localhost
+npx hardhat run scripts/deploy-portal.js --network localhost
 ```
 
-Finally, we can run the frontend with:
+Copy the `Portal deployed at` address printed by the command. In MetaMask,
+select the local Hardhat network (`localhost:8545`) and import an account from
+the Hardhat node. Then run the frontend:
 
 ```sh
 cd frontend
@@ -41,9 +43,11 @@ npm install
 npm start
 ```
 
-Open [http://localhost:3000/](http://localhost:3000/) to see your Dapp. You will
-need to have [Coinbase Wallet](https://www.coinbase.com/wallet) or [Metamask](https://metamask.io) installed and listening to
-`localhost 8545`.
+Open [http://localhost:3000/](http://localhost:3000/), paste the copied Portal
+address, choose **Conectar contrato**, then choose **Conectar carteira**. The
+frontend connects to an already deployed contract; it does not deploy contracts
+itself. While connected, use **Trocar carteira** to authorize other MetaMask
+accounts, then select the active account from the list.
 
 ## User Guide
 

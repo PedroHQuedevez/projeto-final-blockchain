@@ -1,7 +1,17 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ethers } from "ethers";
 import "./Dapp.css";
 
+const explorerBases = {
+  1: "https://etherscan.io",
+  10: "https://optimistic.etherscan.io",
+  56: "https://bscscan.com",
+  97: "https://testnet.bscscan.com",
+  137: "https://polygonscan.com",
+  8453: "https://basescan.org",
+  42161: "https://arbiscan.io",
+  11155111: "https://sepolia.etherscan.io"
+};
 const portalAbi = [
   "function name() view returns (string)", "function symbol() view returns (string)",
   "function decimals() view returns (uint8)", "function totalSupply() view returns (uint256)",
@@ -23,9 +33,12 @@ const noticiaAbi = [
 export function Dapp() {
   const [provider, setProvider] = useState();
   const [signer, setSigner] = useState();
+  const [chainId, setChainId] = useState();
   const [account, setAccount] = useState("");
+  const [walletAccounts, setWalletAccounts] = useState([]);
   const [portalAddress, setPortalAddress] = useState(localStorage.getItem("portalAddress") || "");
   const [addressInput, setAddressInput] = useState(portalAddress);
+  const [selectedContractAddress, setSelectedContractAddress] = useState("");
   const [portal, setPortal] = useState();
   const [token, setToken] = useState({ name: "Portal", symbol: "PORTAL", decimals: 18 });
   const [balance, setBalance] = useState("0");
@@ -36,25 +49,37 @@ export function Dapp() {
   const [txHash, setTxHash] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [connecting, setConnecting] = useState(false);
+  const [validatingContract, setValidatingContract] = useState(false);
+  const [switchingWallet, setSwitchingWallet] = useState(false);
+  const [transactionPending, setTransactionPending] = useState(false);
+  const transactionLock = useRef(false);
 
   const load = useCallback(async (p, user, address) => {
     if (!ethers.utils.isAddress(address)) throw new Error("Informe o endereço válido do contrato Portal.");
+    if (await p.getCode(address) === "0x") {
+      throw new Error("Não há contrato neste endereço na rede atual. Confira a rede da carteira e o endereço do Portal implantado.");
+    }
     const c = new ethers.Contract(address, portalAbi, user);
+    const activeAccount = await user.getAddress();
+    const network = await p.getNetwork();
     const [name, symbol, decimals, bal, total, contractOwner, count, created, transfers] = await Promise.all([
-      c.name(), c.symbol(), c.decimals(), c.balanceOf(await user.getAddress()), c.totalSupply(), c.owner(),
+      c.name(), c.symbol(), c.decimals(), c.balanceOf(activeAccount), c.totalSupply(), c.owner(),
       c.totalNoticias(), c.queryFilter(c.filters.NoticiaCriada()), c.queryFilter(c.filters.Transfer())
     ]);
     const items = await Promise.all(Array.from({ length: count.toNumber() }, async (_, i) => {
       const newsAddress = await c.noticiaPorIndice(i);
       const n = new ethers.Contract(newsAddress, noticiaAbi, user);
       const [title, content, author, votes, sum, rated] = await Promise.all([
-        n.titulo(), n.conteudo(), n.autor(), n.totalVotos(), n.somaAvaliacoes(), n.jaAvaliou(await user.getAddress())
+        n.titulo(), n.conteudo(), n.autor(), n.totalVotos(), n.somaAvaliacoes(), n.jaAvaliou(activeAccount)
       ]);
       const ratings = await n.queryFilter(n.filters.NoticiaAvaliada());
       return { address: newsAddress, title, content, author, votes: votes.toNumber(), sum: sum.toNumber(), rated,
-        ratings: ratings.map(e => ({ voter: e.args.avaliador, grade: e.args.nota.toNumber(), block: e.blockNumber })) };
+        ratings: ratings.map(e => ({ voter: e.args.avaliador, grade: e.args.nota, block: e.blockNumber })) };
     }));
-    setProvider(p); setSigner(user); setPortal(c); setAccount(await user.getAddress());
+    setProvider(p); setSigner(user); setPortal(c); setAccount(activeAccount);
+    setChainId(network.chainId);
+    setWalletAccounts(await p.listAccounts());
     setPortalAddress(address); setAddressInput(address); localStorage.setItem("portalAddress", address);
     setToken({ name, symbol, decimals }); setBalance(ethers.utils.formatUnits(bal, decimals));
     setSupply(ethers.utils.formatUnits(total, decimals)); setOwner(contractOwner);
@@ -69,38 +94,182 @@ export function Dapp() {
   useEffect(() => {
     if (!window.ethereum) return;
     const onAccounts = async accounts => {
-      if (!accounts.length) { setAccount(""); setPortal(undefined); return; }
-      try { const p = new ethers.providers.Web3Provider(window.ethereum); await load(p, p.getSigner(), portalAddress); } catch (e) { setError(e.message); }
+      setWalletAccounts(accounts);
+      if (!accounts.length) { setAccount(""); setPortal(undefined); setSigner(undefined); return; }
+      try { const p = new ethers.providers.Web3Provider(window.ethereum); await load(p, p.getSigner(accounts[0]), portalAddress); } catch (e) { setError(e.message); }
     };
     const onChain = () => window.location.reload();
     window.ethereum.on("accountsChanged", onAccounts); window.ethereum.on("chainChanged", onChain);
     return () => { window.ethereum.removeListener("accountsChanged", onAccounts); window.ethereum.removeListener("chainChanged", onChain); };
   }, [load, portalAddress]);
 
-  async function connect() {
+  async function connectContract() {
+    const address = addressInput.trim();
+    setError("");
+    setNotice("");
+    setSelectedContractAddress("");
+    if (!ethers.utils.isAddress(address)) {
+      setError("Informe um endereço válido para o contrato Portal.");
+      return;
+    }
+    setValidatingContract(true);
     try {
-      const p = new ethers.providers.Web3Provider(window.ethereum); await p.send("eth_requestAccounts", []);
-      const s = p.getSigner();
-      if (!ethers.utils.isAddress(addressInput)) throw new Error("Cole o endereço do Portal implantado.");
-      await load(p, s, addressInput);
+      const p = new ethers.providers.Web3Provider(window.ethereum);
+      if (await p.getCode(address) === "0x") {
+        throw new Error("Não há contrato neste endereço na rede atual. Confira a rede da carteira e o endereço implantado.");
+      }
+      const contract = new ethers.Contract(address, portalAbi, p);
+      if (await contract.name() !== "Portal") {
+        throw new Error("O endereço informado não corresponde a um contrato Portal.");
+      }
+      setSelectedContractAddress(address);
+      setNotice("Contrato Portal conectado. Agora conecte sua carteira.");
     } catch (e) { setError(readError(e)); }
+    finally { setValidatingContract(false); }
+  }
+  async function connectWallet() {
+    const address = addressInput.trim();
+    setError("");
+    setNotice("");
+    if (!selectedContractAddress || address !== selectedContractAddress) {
+      setSelectedContractAddress("");
+      setError("Conecte primeiro o contrato Portal usando o botão acima.");
+      return;
+    }
+    setConnecting(true);
+    try {
+      const p = new ethers.providers.Web3Provider(window.ethereum);
+      const accounts = await p.send("eth_requestAccounts", []);
+      if (!accounts.length) throw new Error("Nenhuma carteira foi autorizada.");
+      await load(p, p.getSigner(accounts[0]), selectedContractAddress);
+    } catch (e) { setError(readError(e)); }
+    finally { setConnecting(false); }
+  }
+  async function selectWallet(address) {
+    setError("");
+    setNotice("");
+    setSwitchingWallet(true);
+    try {
+      const p = new ethers.providers.Web3Provider(window.ethereum);
+      const accounts = await p.listAccounts();
+      if (!accounts.some(connected => connected.toLowerCase() === address.toLowerCase())) {
+        throw new Error("Essa carteira não está autorizada para este aplicativo. Use “Trocar carteira” para autorizá-la.");
+      }
+      await load(p, p.getSigner(address), portalAddress);
+    } catch (e) { setError(readError(e)); }
+    finally { setSwitchingWallet(false); }
+  }
+  async function requestWalletAccess() {
+    setError("");
+    setNotice("");
+    setSwitchingWallet(true);
+    try {
+      await window.ethereum.request({
+        method: "wallet_requestPermissions",
+        params: [{ eth_accounts: {} }]
+      });
+      const p = new ethers.providers.Web3Provider(window.ethereum);
+      const accounts = await p.listAccounts();
+      if (!accounts.length) throw new Error("Nenhuma carteira foi autorizada.");
+      setWalletAccounts(accounts);
+      const nextAccount = accounts.find(connected => connected.toLowerCase() === account.toLowerCase()) || accounts[0];
+      await load(p, p.getSigner(nextAccount), portalAddress);
+    } catch (e) { setError(readError(e)); }
+    finally { setSwitchingWallet(false); }
   }
   async function transact(action) {
+    if (transactionLock.current) return false;
+    transactionLock.current = true;
+    setTransactionPending(true);
     setError(""); setNotice(""); setTxHash("");
-    try { const tx = await action(); setTxHash(tx.hash); await tx.wait(); setNotice("Transação confirmada."); await load(provider, signer, portalAddress); }
-    catch (e) { setError(readError(e)); }
-    finally { setTxHash(""); }
+    try {
+      const tx = await action();
+      setTxHash(tx.hash);
+      await tx.wait();
+      setNotice("Transação confirmada.");
+      try {
+        await load(provider, signer, portalAddress);
+      } catch (refreshError) {
+        setError(`Transação confirmada, mas não foi possível atualizar os dados: ${readError(refreshError)}`);
+      }
+      return true;
+    } catch (e) {
+      setNotice("");
+      setError(readError(e));
+      return false;
+    } finally {
+      transactionLock.current = false;
+      setTransactionPending(false);
+    }
+  }
+  async function submitNews(e) {
+    e.preventDefault();
+    if (transactionLock.current) return;
+    const form = e.currentTarget;
+    const fields = new FormData(form);
+    if (await transact(() => portal.criarNoticia(fields.get("title"), fields.get("content")))) form.reset();
+  }
+  async function submitTransfer(e) {
+    e.preventDefault();
+    if (transactionLock.current) return;
+    setError(""); setNotice(""); setTxHash("");
+    const form = e.currentTarget;
+    const fields = new FormData(form);
+    const to = String(fields.get("to")).trim();
+    if (!ethers.utils.isAddress(to)) {
+      setError("Informe um endereço de carteira válido.");
+      return;
+    }
+    try {
+      const amount = ethers.utils.parseUnits(String(fields.get("amount")), token.decimals);
+      if (await transact(() => portal.transfer(to, amount))) form.reset();
+    } catch (e) { setError(readError(e)); }
+  }
+  async function submitMint(e) {
+    e.preventDefault();
+    if (transactionLock.current) return;
+    setError(""); setNotice(""); setTxHash("");
+    const form = e.currentTarget;
+    const fields = new FormData(form);
+    const to = String(fields.get("to")).trim();
+    if (!ethers.utils.isAddress(to)) {
+      setError("Informe um endereço de carteira válido.");
+      return;
+    }
+    try {
+      const amount = ethers.utils.parseUnits(String(fields.get("amount")), token.decimals);
+      if (await transact(() => portal.mint(to, amount))) form.reset();
+    } catch (e) { setError(readError(e)); }
   }
   function readError(e) { return e?.error?.message || e?.data?.message || e?.reason || e?.message || "Falha na transação"; }
   const isOwner = account && owner && account.toLowerCase() === owner.toLowerCase();
+  const explorerBase = explorerBases[chainId];
 
   if (!window.ethereum) return <main className="portal-app"><section className="wallet-card"><h1>Portal de Notícias</h1><p>Instale ou habilite uma carteira Ethereum, como MetaMask, para continuar.</p></section></main>;
   return <main className="portal-app">
     <header className="topbar"><div><span className="eyebrow">WEB3 • PUBLICAÇÃO E AVALIAÇÃO</span><h1>Portal de Notícias</h1></div>
-      {account && <div className="wallet-pill"><span className="live-dot" />{account.slice(0,6)}…{account.slice(-4)}</div>}
+      {account && <div className="wallet-controls">
+        {walletAccounts.length > 1 && <select aria-label="Selecionar carteira conectada" value={account} disabled={switchingWallet || transactionPending} onChange={e=>selectWallet(e.target.value)}>
+          {walletAccounts.map(connected => <option value={connected} key={connected}>{connected.slice(0,6)}…{connected.slice(-4)}</option>)}
+        </select>}
+        {walletAccounts.length <= 1 && <div className="wallet-pill"><span className="live-dot" />{account.slice(0,6)}…{account.slice(-4)}</div>}
+        <button className="wallet-switch-button" onClick={requestWalletAccess} disabled={switchingWallet || transactionPending}>{switchingWallet ? "Aguarde…" : "Trocar carteira"}</button>
+      </div>}
     </header>
-    {!account ? <section className="wallet-card"><h2>Conecte sua carteira</h2><p>Informe o endereço do contrato Portal nesta rede.</p>
-      <div className="inline-form"><input value={addressInput} onChange={e=>setAddressInput(e.target.value)} placeholder="0x… endereço do contrato" /><button onClick={connect}>Conectar carteira</button></div>
+    {!account ? <section className="wallet-card"><h2>Conectar ao Portal</h2>
+      <p>Primeiro, implante o contrato Portal na rede selecionada. Depois, informe o endereço publicado e conecte sua carteira. Esta página não faz o deploy.</p>
+      <details className="deploy-help"><summary>Ainda não implantou? Ver instruções para a rede local</summary>
+        <ol>
+          <li>Em um terminal, inicie a rede: <code>npx hardhat node</code></li>
+          <li>Em outro terminal, implante o Portal: <code>npx hardhat run scripts/deploy-portal.js --network localhost</code></li>
+          <li>Copie o endereço exibido como <code>Portal deployed at</code> e use a rede local Hardhat na carteira.</li>
+        </ol>
+      </details>
+      <label className="contract-address-label" htmlFor="portal-address">1. Endereço do contrato Portal nesta rede</label>
+      <div className="inline-form"><input id="portal-address" value={addressInput} onChange={e=>{setAddressInput(e.target.value);setSelectedContractAddress("");setError("");setNotice("");}} placeholder="0x… endereço do contrato" autoComplete="off" /><button className="contract-connect-button" onClick={connectContract} disabled={validatingContract}>{validatingContract ? "Verificando contrato…" : "Conectar contrato"}</button></div>
+      <div className="wallet-connect-action"><p>2. Depois de conectar o contrato, conecte sua carteira para continuar.</p><button onClick={connectWallet} disabled={!selectedContractAddress || connecting}>{connecting ? "Conectando carteira…" : "Conectar carteira"}</button></div>
+      {error && <div className="notice error" role="alert">{error}<button onClick={()=>setError("")}>×</button></div>}
+      {notice && <div className="notice success" role="status">{notice}</div>}
     </section> : <>
       <section className="stats-grid">
         <article className="stat-card"><span>Saldo</span><strong>{Number(balance).toLocaleString("pt-BR", {maximumFractionDigits: 4})} <small>{token.symbol}</small></strong></article>
@@ -108,36 +277,42 @@ export function Dapp() {
         <article className="stat-card"><span>Notícias publicadas</span><strong>{news.length.toString().padStart(2,"0")}</strong></article>
       </section>
       <div className="content-grid"><section className="panel"><div className="section-heading"><div><span className="eyebrow">NOVA PUBLICAÇÃO</span><h2>Compartilhe uma notícia</h2></div></div>
-        <form onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);transact(()=>portal.criarNoticia(f.get("title"),f.get("content")));e.currentTarget.reset();}}>
+        <form onSubmit={submitNews}>
           <label>Título<input name="title" maxLength="160" placeholder="Um título claro e direto" required /></label>
           <label>Conteúdo<textarea name="content" rows="5" placeholder="Escreva o conteúdo da notícia…" required /></label>
-          <button className="primary-button" type="submit">Publicar notícia <span>↗</span></button>
+          <button className="primary-button" type="submit" disabled={transactionPending}>{transactionPending ? "Publicando…" : "Publicar notícia"} <span>↗</span></button>
         </form>
       </section>
       <section className="panel"><div className="section-heading"><div><span className="eyebrow">TOKEN DO PORTAL</span><h2>Transferir {token.symbol}</h2></div></div>
-        <form onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);try { const amount=ethers.utils.parseUnits(f.get("amount"),token.decimals); transact(()=>portal.transfer(f.get("to"),amount));e.currentTarget.reset(); } catch(err) {setError(readError(err));}}}>
+        <form onSubmit={submitTransfer}>
           <label>Carteira de destino<input name="to" placeholder="0x…" required /></label><label>Quantidade<input name="amount" type="number" min="0" step="any" placeholder="0.00" required /></label>
-          <button className="secondary-button" type="submit">Enviar tokens</button>
+          <button className="secondary-button" type="submit" disabled={transactionPending}>{transactionPending ? "Enviando…" : "Enviar tokens"}</button>
         </form>
-        {isOwner && <form className="mint-form" onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);try{transact(()=>portal.mint(f.get("to"),ethers.utils.parseUnits(f.get("amount"),token.decimals)));e.currentTarget.reset();}catch(err){setError(readError(err));}}}>
-          <h3>Emitir tokens <span>OWNER</span></h3><label>Carteira<input name="to" placeholder="0x…" required /></label><label>Quantidade<input name="amount" type="number" min="0" step="any" required /></label><button className="secondary-button" type="submit">Emitir</button>
+        {isOwner && <form className="mint-form" onSubmit={submitMint}>
+          <h3>Emitir tokens <span>OWNER</span></h3><label>Carteira<input name="to" placeholder="0x…" required /></label><label>Quantidade<input name="amount" type="number" min="0" step="any" required /></label><button className="secondary-button" type="submit" disabled={transactionPending}>{transactionPending ? "Emitindo…" : "Emitir"}</button>
         </form>}
       </section></div>
-      {txHash && <div className="notice pending">Transação enviada: <a href={`https://etherscan.io/tx/${txHash}`} target="_blank" rel="noreferrer">{txHash.slice(0,18)}…</a></div>}
-      {notice && <div className="notice success">{notice}</div>}{error && <div className="notice error">{error}<button onClick={()=>setError("")}>×</button></div>}
-      <section className="news-section"><div className="section-heading"><div><span className="eyebrow">DA COMUNIDADE</span><h2>Últimas notícias</h2></div><button className="refresh-button" onClick={()=>load(provider,signer,portalAddress)}>↻ Atualizar</button></div>
+      {transactionPending && !txHash && <div className="notice pending">Confirme a transação na carteira…</div>}
+      {txHash && <div className={`notice ${notice === "Transação confirmada." ? "success" : transactionPending ? "pending" : "error"}`}>
+        {notice === "Transação confirmada." ? "Transação confirmada: " : transactionPending ? "Transação enviada; aguardando confirmação: " : "Transação não confirmada: "}
+        {explorerBase ? <a href={`${explorerBase}/tx/${txHash}`} target="_blank" rel="noreferrer">{txHash.slice(0,18)}…</a> : <code>{txHash.slice(0,18)}…</code>}
+      </div>}
+      {notice && !txHash && <div className="notice success">{notice}</div>}{error && <div className="notice error" role="alert">{error}<button onClick={()=>setError("")}>×</button></div>}
+      <section className="news-section"><div className="section-heading"><div><span className="eyebrow">DA COMUNIDADE</span><h2>Últimas notícias</h2></div><button className="refresh-button" disabled={transactionPending} onClick={()=>load(provider,signer,portalAddress)}>↻ Atualizar</button></div>
         {!news.length ? <div className="empty-state"><span>✳</span><h3>A primeira notícia começa aqui</h3><p>Publique uma notícia para iniciar a conversa.</p></div> : <div className="news-grid">{news.map(item=><article className="news-card" key={item.address}>
           <div className="news-meta"><span className="tag">NOTÍCIA</span><span>{item.votes} {item.votes===1?"avaliação":"avaliações"}</span></div><h3>{item.title}</h3><p className="news-content">{item.content}</p>
           <div className="author-line">por <span>{item.author.slice(0,6)}…{item.author.slice(-4)}</span></div>
           <div className="rating-line"><span>Nota média</span><strong>{item.votes ? (item.sum/item.votes).toFixed(1) : "—"}<small> / 5</small></strong></div>
-          <div className="rate-actions">{[1,2,3,4,5].map(n=><button disabled={item.rated} title={`${n} de 5`} key={n} onClick={()=>transact(()=>new ethers.Contract(item.address,noticiaAbi,signer).avaliar(n))}>{n}★</button>)}</div>
-          {item.rated && <small className="voted-label">Você já avaliou esta notícia</small>}
+          <div className="rate-actions">{[1,2,3,4,5].map(n=><button disabled={transactionPending || item.rated || item.author.toLowerCase() === account.toLowerCase()} title={item.author.toLowerCase() === account.toLowerCase() ? "Você não pode avaliar sua própria notícia" : `${n} de 5`} key={n} onClick={()=>transact(()=>new ethers.Contract(item.address,noticiaAbi,signer).avaliar(n))}>{n}★</button>)}</div>
+          {item.author.toLowerCase() === account.toLowerCase()
+            ? <small className="voted-label">Você não pode avaliar sua própria notícia</small>
+            : item.rated && <small className="voted-label">Você já avaliou esta notícia</small>}
           {!!item.ratings.length && <details><summary>Ver avaliações registradas ({item.ratings.length})</summary>{item.ratings.map((r,i)=><p className="rating-record" key={`${r.voter}-${i}`}>{r.voter.slice(0,6)}…{r.voter.slice(-4)} — {r.grade}★ <small>bloco {r.block}</small></p>)}</details>}
           <details className="contract-details"><summary>Dados on-chain</summary><code>{item.address}</code></details>
         </article>)}</div>}
       </section>
       <section className="activity-section"><div className="section-heading"><div><span className="eyebrow">REGISTRO PÚBLICO</span><h2>Atividade on-chain</h2></div></div>
-        {!activities.length ? <p className="muted">Os eventos de criação e emissão aparecerão aqui.</p> : <div className="activity-list">{activities.map((a,i)=><div className="activity-row" key={`${a.block}-${i}`}><span className="activity-icon">{a.type === "Notícia criada" ? "✎" : "↗"}</span><div><strong>{a.type}</strong><p>{a.detail}</p></div><a href={`https://etherscan.io/address/${a.address}`} target="_blank" rel="noreferrer">{a.address.slice(0,6)}…{a.address.slice(-4)}</a><small>bloco {a.block}</small></div>)}</div>}
+        {!activities.length ? <p className="muted">Os eventos de criação e emissão aparecerão aqui.</p> : <div className="activity-list">{activities.map((a,i)=><div className="activity-row" key={`${a.block}-${i}`}><span className="activity-icon">{a.type === "Notícia criada" ? "✎" : "↗"}</span><div><strong>{a.type}</strong><p>{a.detail}</p></div>{explorerBase ? <a href={`${explorerBase}/address/${a.address}`} target="_blank" rel="noreferrer">{a.address.slice(0,6)}…{a.address.slice(-4)}</a> : <code>{a.address.slice(0,6)}…{a.address.slice(-4)}</code>}<small>bloco {a.block}</small></div>)}</div>}
       </section>
       <footer className="footer">{token.name} · Contrato <code>{portalAddress}</code>{isOwner && <span> · Template de notícias: <code>consultável no contrato</code></span>}</footer>
     </>}
