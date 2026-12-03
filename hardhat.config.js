@@ -5,7 +5,17 @@ require("@nomicfoundation/hardhat-toolbox");
 // testing the frontend.
 require("./tasks/faucet");
 
+const sepoliaUrl = process.env.SEPOLIA_RPC_URL;
+const sepoliaKey = process.env.SEPOLIA_DEPLOYER_KEY;
+
 /** @type import('hardhat/config').HardhatUserConfig */
 module.exports = {
   solidity: "0.8.17",
+  networks: sepoliaUrl ? {
+    sepolia: {
+      url: sepoliaUrl,
+      chainId: 11155111,
+      accounts: sepoliaKey ? [sepoliaKey] : [],
+    },
+  } : {},
 };

@@ -33,8 +33,8 @@ Portal contract:
 npx hardhat run scripts/deploy-portal.js --network localhost
 ```
 
-Copy the `Portal deployed at` address printed by the command. In MetaMask,
-select the local Hardhat network (`localhost:8545`) and import an account from
+The deploy script writes the official Portal address, chain ID and deployment block to
+`frontend/public/portal-deployment.json`. In MetaMask, select the local Hardhat network (`http://127.0.0.1:8545`, chain ID `31337`) and import an account from
 the Hardhat node. Then run the frontend:
 
 ```sh
@@ -43,11 +43,71 @@ npm install
 npm start
 ```
 
-Open [http://localhost:3000/](http://localhost:3000/), paste the copied Portal
-address, choose **Conectar contrato**, then choose **Conectar carteira**. The
-frontend connects to an already deployed contract; it does not deploy contracts
-itself. While connected, use **Trocar carteira** to authorize other MetaMask
-accounts, then select the active account from the list.
+Open [http://localhost:3000/](http://localhost:3000/) to read the news. Choose
+**Conectar MetaMask** to publish, vote or finalize a poll. The frontend loads
+the deployed Portal from the generated file. To
+publish the frontend, run its build after generating that file for the target
+network. Publish with one wallet and switch accounts in MetaMask to rate
+the article with a different wallet. Once voting closes, use **Finalizar
+votação** to issue the rewards. The activity section shows Portal events
+and each article displays the votes from its own event logs.
+
+## Deploy to Sepolia
+
+In Bash, set the Sepolia RPC URL and a deployer key for a test wallet
+funded with Sepolia ETH. Keep the private key out of source files.
+
+```bash
+read -r -s -p 'Sepolia RPC URL: ' SEPOLIA_RPC_URL; echo
+read -r -s -p 'Sepolia deployer private key (0x...): ' SEPOLIA_DEPLOYER_KEY; echo
+export SEPOLIA_RPC_URL SEPOLIA_DEPLOYER_KEY
+npx hardhat run scripts/deploy-portal.js --network sepolia
+unset SEPOLIA_RPC_URL SEPOLIA_DEPLOYER_KEY
+```
+
+Select Sepolia (chain ID 11155111) in MetaMask. The deploy updates the
+frontend configuration. Rebuild the frontend if serving a production build.
+Transaction fees use Sepolia ETH and Portal rewards use PUL.
+
+## Publish the Sepolia frontend on Vercel
+
+After deploying the Portal to Sepolia, use the public `address` and
+`blockNumber` from `frontend/public/portal-deployment.json`. Import this
+repository into Vercel, set **Root Directory** to `frontend`, and add these
+build environment variables:
+
+| Variable | Value |
+| --- | --- |
+| `REACT_APP_PORTAL_ADDRESS` | Portal address on Sepolia |
+| `REACT_APP_PORTAL_DEPLOYMENT_BLOCK` | Deployment block number in decimal |
+
+These values are public. Keep `SEPOLIA_RPC_URL` and
+`SEPOLIA_DEPLOYER_KEY` in the deployer's local shell. The browser uses a public Sepolia RPC to read
+news and the wallet's RPC to send transactions. To override the read endpoint,
+set `REACT_APP_SEPOLIA_READ_RPC_URL` to a public browser-accessible URL.
+
+You can also publish the current working copy from the repository root
+using the Vercel CLI. This command reads the two public values from the
+generated file and aborts if it describes a local deployment:
+
+```bash
+(
+  set -e
+  portal_address=$(node -e '
+    const config = require("./frontend/public/portal-deployment.json");
+    if (config.chainId !== 11155111) throw Error("Deploy the Portal to Sepolia first.");
+    console.log(config.address);
+  ')
+  portal_block=$(node -p 'require("./frontend/public/portal-deployment.json").blockNumber')
+  npx vercel --cwd frontend --prod \
+    -b REACT_APP_PORTAL_ADDRESS="$portal_address" \
+    -b REACT_APP_PORTAL_DEPLOYMENT_BLOCK="$portal_block"
+)
+```
+
+Sign in to Vercel when prompted. The CLI prints the public deployment URL.
+If you change the Portal address or deployment block in the Vercel dashboard,
+redeploy the frontend to apply the new values.
 
 ## User Guide
 
