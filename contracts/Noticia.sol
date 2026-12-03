@@ -26,20 +26,19 @@ contract Noticia is Initializable{
 
     mapping(address => bool) public jaAvaliou;
     Avaliacao[] public avaliacoes;
-    // O QUE SERIA ESSE ENVENT? COMO EXPLICAR?
+    
     event NoticiaAvaliada(
         address indexed noticia,
         address indexed avaliador,
         uint8 notaEmDecimos
     );
 
-    // Por que iremos ter esse disableInitializers?
-    // Será que é por conta dela ser criada pelo portal?
+    
     constructor(){
         _disableInitializers();
     }
 
-    // O que seria o calldata? Quer dizer que vem externo?
+    
     function initialize(
         string calldata titulo_,
         string calldata conteudo_,
