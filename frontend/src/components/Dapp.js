@@ -47,6 +47,24 @@ function activityText(event) {
   }
 }
 
+function NewsContent({ content }) {
+  const [expanded, setExpanded] = useState(false);
+  const preview = Array.from(content.split("\n", 9).slice(0, 8).join("\n")).slice(0, 420).join("");
+  const hasMore = preview.length < content.length;
+
+  return <>
+    <p className="news-content">{expanded || !hasMore ? content : `${preview.trimEnd()}…`}</p>
+    {hasMore && <button
+      type="button"
+      className="news-read-more"
+      aria-expanded={expanded}
+      onClick={() => setExpanded(value => !value)}
+    >
+      {expanded ? "Mostrar menos" : "Ler notícia completa"}
+    </button>}
+  </>;
+}
+
 export function Dapp() {
   const injected = window.ethereum;
   const ethereum = injected?.providers?.find(provider => provider.isMetaMask) ?? injected;
@@ -306,7 +324,7 @@ export function Dapp() {
             <div className="news-meta"><span className="tag">{categoryNames[item.category]}</span>
               <span>{item.ratings.length} avaliações</span></div>
             <h3>{item.title}</h3>
-            <p className="news-content">{item.content}</p>
+            <NewsContent content={item.content} />
             <div className="author-line" title={item.author}>por <span>{shortAddress(item.author)}</span></div>
             <div className="vote-phase">
               <strong>{open ? "Votação aberta" : finalized ? "Votação finalizada" : "Aguardando finalização"}</strong>
