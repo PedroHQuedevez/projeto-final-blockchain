@@ -3,6 +3,8 @@ import { ethers } from "ethers";
 import { categoryNames, loadPortal, nota, noticiaAbi, portalAbi, pul, shortAddress } from "./portal";
 import "./Dapp.css";
 
+class PortalConfigurationError extends Error {}
+
 async function readDeployment() {
   const address = process.env.REACT_APP_PORTAL_ADDRESS;
   const block = process.env.REACT_APP_PORTAL_DEPLOYMENT_BLOCK;
@@ -10,17 +12,17 @@ async function readDeployment() {
     const blockNumber = Number(block);
     if (!ethers.utils.isAddress(address) || !block ||
         !Number.isSafeInteger(blockNumber) || blockNumber < 1) {
-      throw new Error("Configuração do Portal na Sepolia incompleta. Confira o endereço e o bloco de deploy.");
+      throw new PortalConfigurationError("Configuração do Portal na Sepolia incompleta. Confira o endereço e o bloco de deploy.");
     }
     return { address, blockNumber, chainId: 11155111 };
   }
 
   const response = await fetch(`${process.env.PUBLIC_URL}/portal-deployment.json`, { cache: "no-store" });
   const missing = "Execute o deploy do Portal para gerar a configuração desta página.";
-  if (!response.ok) throw new Error(missing);
-  const deployment = await response.json().catch(() => { throw new Error(missing); });
+  if (!response.ok) throw new PortalConfigurationError(missing);
+  const deployment = await response.json().catch(() => { throw new PortalConfigurationError(missing); });
   if (!ethers.utils.isAddress(deployment?.address) || !Number.isSafeInteger(deployment.chainId)) {
-    throw new Error(missing);
+    throw new PortalConfigurationError(missing);
   }
   return deployment;
 }
@@ -30,8 +32,36 @@ const readUrls = {
   11155111: process.env.REACT_APP_SEPOLIA_READ_RPC_URL || "https://ethereum-sepolia-rpc.publicnode.com"
 };
 
-function readError(error) {
-  return error?.reason || error?.error?.message || error?.message || "Operação indisponível.";
+const contractErrors = {
+  "Titulo obrigatorio": "Preencha o título da notícia.",
+  "Carteira ja avaliou": "Você já avaliou esta notícia.",
+  "Votacao encerrada": "O prazo para avaliar esta notícia terminou.",
+  "Votacao aberta": "Aguarde o fim do prazo para finalizar a votação.",
+  "Noticia ja finalizada": "Esta notícia já foi finalizada.",
+  "Autor nao pode avaliar": "Você é o autor desta notícia e não pode avaliá-la.",
+  "Todos os avaliadores ja foram pagos": "Todas as recompensas desta notícia já foram pagas."
+};
+
+function readError(error, fallback) {
+  if (error instanceof PortalConfigurationError) return error.message;
+
+  const nested = error?.error ?? error?.data?.originalError;
+  const code = error?.code;
+  if (code === 4001 || code === "ACTION_REJECTED" || nested?.code === 4001 ||
+      (code === "TRANSACTION_REPLACED" && error.cancelled)) {
+    return "Operação cancelada na carteira.";
+  }
+  if (code === "INSUFFICIENT_FUNDS" || nested?.code === "INSUFFICIENT_FUNDS") {
+    return "Saldo de ETH insuficiente para pagar o gás desta transação.";
+  }
+
+  const messages = [error?.reason, nested?.message, error?.message]
+    .filter(message => typeof message === "string");
+  if (messages.some(message => message.toLowerCase().includes("insufficient funds"))) {
+    return "Saldo de ETH insuficiente para pagar o gás desta transação.";
+  }
+  const reason = Object.keys(contractErrors).find(key => messages.some(message => message.includes(key)));
+  return reason ? contractErrors[reason] : fallback;
 }
 
 function activityText(event) {
@@ -107,20 +137,20 @@ export function Dapp() {
     async function initialize() {
       const deployment = await readDeployment();
       const url = readUrls[deployment.chainId];
-      if (!url) throw new Error("A rede do Portal ainda não tem um RPC de leitura configurado.");
+      if (!url) throw new PortalConfigurationError("A rede do Portal ainda não tem um RPC de leitura configurado.");
       const provider = new ethers.providers.JsonRpcProvider(url, deployment.chainId);
       if (await provider.getCode(deployment.address) === "0x") {
-        throw new Error("Portal indisponível nesta rede. Se você reiniciou a rede local, faça o deploy novamente.");
+        throw new PortalConfigurationError("Portal indisponível nesta rede. Se você reiniciou a rede local, faça o deploy novamente.");
       }
       const portal = new ethers.Contract(deployment.address, portalAbi, provider);
-      if (await portal.decimals() !== 2) throw new Error("Implante a versão atual do Portal (PUL).");
+      if (await portal.decimals() !== 2) throw new PortalConfigurationError("Implante a versão atual do Portal (PUL).");
       if (active) setSession({
         provider, portal, chainId: deployment.chainId,
         deploymentBlock: deployment.blockNumber ?? 0,
         isLocal: deployment.chainId === 31337
       });
     }
-    initialize().catch(cause => { if (active) setLoadError(readError(cause)); });
+    initialize().catch(cause => { if (active) setLoadError(readError(cause, "Não foi possível carregar as notícias. Tente atualizar.")); });
     return () => { active = false; };
   }, []);
 
@@ -142,7 +172,7 @@ export function Dapp() {
         portal: session.portal.connect(provider.getSigner(account))
       });
     }
-    initializeWallet().catch(cause => { if (active) setError(readError(cause)); });
+    initializeWallet().catch(cause => { if (active) setError(readError(cause, "Não foi possível verificar a rede da carteira.")); });
     return () => { active = false; };
   }, [account, connectionRevision, ethereum, session]);
 
@@ -161,8 +191,8 @@ export function Dapp() {
           setSnapshot(data);
           setLoadError("");
         }
-      } catch (cause) {
-        if (active) setLoadError(readError(cause));
+      } catch {
+        if (active) setLoadError("Não foi possível carregar as notícias. O Portal vai tentar novamente.");
       } finally {
         if (active) timer = window.setTimeout(update, 8000);
       }
@@ -185,7 +215,7 @@ export function Dapp() {
       const accounts = await ethereum.request({ method: "eth_requestAccounts" });
       setAccount(accounts[0] || "");
     } catch (cause) {
-      setError(readError(cause));
+      setError(readError(cause, "Não foi possível conectar a carteira. Tente novamente."));
     } finally {
       setConnecting(false);
     }
@@ -204,7 +234,7 @@ export function Dapp() {
     } catch (cause) {
       setError(Number(cause?.code) === 4902 && expected === 31337
         ? "Adicione a rede Hardhat Local na carteira com RPC http://127.0.0.1:8545 e ID 31337."
-        : readError(cause));
+        : readError(cause, "Não foi possível trocar a rede da carteira."));
     } finally {
       setSwitchingNetwork(false);
     }
@@ -216,16 +246,28 @@ export function Dapp() {
     setPending(true);
     setError("");
     setFeedback("Confirme a transação na carteira.");
+    let tx;
     try {
-      const tx = await action();
+      tx = await action();
       setFeedback("Transação enviada. Aguardando confirmação…");
       await tx.wait();
       setFeedback(success);
       setRefresh(value => value + 1);
       return true;
     } catch (cause) {
+      if (cause?.code === "TRANSACTION_REPLACED" && !cause.cancelled && cause.receipt?.status === 1) {
+        setFeedback(success);
+        setRefresh(value => value + 1);
+        return true;
+      }
       setFeedback("");
-      setError(readError(cause));
+      const fallback = cause?.receipt?.status === 0
+        ? "A transação falhou na rede. Confira os detalhes na carteira."
+        : tx
+          ? "A transação foi enviada. Confira a confirmação na carteira antes de tentar novamente."
+          : "Confira a atividade da carteira antes de tentar novamente.";
+      setError(readError(cause, fallback));
+      setRefresh(value => value + 1);
       return false;
     } finally {
       transactionLock.current = false;
@@ -260,6 +302,7 @@ export function Dapp() {
   }
 
   const hasAccountData = ready && snapshot?.account === account;
+  const visibleError = error || (!snapshot && loadError);
   return <main className="portal-app">
     <header className="topbar">
       <h1>Portal Pulitzer</h1>
@@ -269,7 +312,7 @@ export function Dapp() {
           {connecting ? "Conectando…" : "Conectar MetaMask"}
         </button>}
     </header>
-    {(error || loadError) && <div className="notice error" role="alert">{error || loadError}</div>}
+    {visibleError && <div className="notice error" role="alert">{visibleError}</div>}
     {networkMismatch && <section className="wallet-card">
       <h2>Trocar a rede deste site</h2>
       <p>A carteira informou a rede {networkMismatch.detected} para esta página.
@@ -307,7 +350,10 @@ export function Dapp() {
               <option value="all">Todas as categorias</option>
               {categoryNames.map((label, index) => <option key={label} value={index}>{label}</option>)}
             </select>
-            <button className="refresh-button" disabled={!session} onClick={() => setRefresh(value => value + 1)}>Atualizar</button>
+            <button className="refresh-button" onClick={() => {
+              if (session) setRefresh(value => value + 1);
+              else window.location.reload();
+            }}>Atualizar</button>
           </div>
         </div>
         {!snapshot && !loadError && <p role="status">Carregando notícias…</p>}
