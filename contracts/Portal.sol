@@ -31,7 +31,7 @@ contract Portal is ERC20, Ownable {
     address[] private _noticias;
 
 
-    // Mesma coisa da dúvida, esses eventos teriam que comunicar no front
+    
     event NoticiaCriada(
         address indexed noticia,
         address indexed autor,
@@ -53,8 +53,7 @@ contract Portal is ERC20, Ownable {
     );
 
 
-    //A parte de atualizar a duração da votação eu ia deixar sem,
-    //Não acho necessária
+    
     modifier somenteNoticiaRegistrada(address noticia){
         require(noticiaDoPortal[noticia], "Noticia invalida");
         _;
@@ -68,7 +67,7 @@ contract Portal is ERC20, Ownable {
         return 2;
     }
 
-    // Quero deixar padrão como 5 minutos, igual estava antes
+    
 
     function criarNoticia(
         string calldata titulo,
@@ -125,7 +124,7 @@ contract Portal is ERC20, Ownable {
         emit NoticiaFinalizada(noticia, resultado.mediaEmCentesimos, total);
         _emitirLote(noticia);
     }
-    //Fiquei um pouco perdido nesse trecho de lotes
+    
     function emitirProximoLote(address noticia) external somenteNoticiaRegistrada(noticia){
         Resultado storage resultado = resultados[noticia];
         require(resultado.finalizada, "Noticia nao finalizada");
