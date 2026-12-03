@@ -1,154 +1,67 @@
-# Hardhat Boilerplate
+# Portal Pulitzer
 
-This repository contains a sample project that you can use as the starting point
-for your Ethereum project. It's also a great fit for learning the basics of
-smart contract development.
+DApp desenvolvida para a disciplina INF17402 — Blockchains e Smart Contracts. O Portal permite ler, publicar e avaliar notícias. A leitura é pública. Para publicar, avaliar ou finalizar uma votação, é preciso conectar a MetaMask.
 
-This project is intended to be used with the
-[Hardhat Beginners Tutorial](https://hardhat.org/tutorial), but you should be
-able to follow it by yourself by reading the README and exploring its
-`contracts`, `tests`, `scripts` and `frontend` directories.
+- [Aplicação publicada na Vercel](https://portal-pulitzer.vercel.app)
+- [Contrato Portal na Sepolia](https://sepolia.etherscan.io/address/0x64f4F6Ce863F47735D6dc48759Ab215aA5969C97)
 
-## Quick start
+## Funcionamento
 
-The first things you need to do are cloning this repository and installing its
-dependencies:
+Cada publicação abre uma votação de cinco minutos. Cada carteira pode dar uma nota de 0,1 a 5,0, em passos de 0,1. A carteira do autor fica impedida de avaliar a própria notícia. A avaliação não debita Pulitzer.
 
-```sh
-git clone https://github.com/NomicFoundation/hardhat-boilerplate.git
-cd hardhat-boilerplate
-npm install
+Depois do prazo, qualquer carteira pode chamar a finalização. O Portal emite para o autor a média das notas em PUL e recompensa cada avaliador conforme a distância entre sua nota e a média. A recompensa do avaliador é calculada numa escala de 0,10 a 1,00 PUL. Sem votos, o Portal finaliza a notícia sem emitir tokens. Cada transação de pagamento processa até 50 avaliadores. Se restarem pagamentos, outra transação continua do último índice processado.
+
+O Pulitzer (PUL) é um ERC-20 com duas casas decimais. As transações na Sepolia usam ETH de teste para pagar o gás.
+
+## Estrutura do código
+
+| Caminho | Responsabilidade |
+| --- | --- |
+| [`contracts/Portal.sol`](contracts/Portal.sol) | Implementa o ERC-20, cria um clone de `Noticia` por publicação, registra seu endereço e consulta o clone para calcular e emitir as recompensas. O modifier `somenteNoticiaRegistrada` valida a notícia nas operações de finalização e pagamento. |
+| [`contracts/Noticia.sol`](contracts/Noticia.sol) | Guarda o conteúdo, o autor, o prazo e os votos. O modifier `initializer` permite configurar cada clone uma única vez. |
+| [`frontend/src/components/Dapp.js`](frontend/src/components/Dapp.js) | Interface React para ler notícias, conectar a MetaMask, publicar, avaliar e finalizar votações. |
+| [`frontend/src/components/portal.js`](frontend/src/components/portal.js) | Integração com os contratos via ethers.js. Consulta os eventos `NoticiaCriada`, `NoticiaAvaliada`, `NoticiaFinalizada` e `RecompensaEmitida` para montar a lista de notícias, as avaliações e o histórico da interface. |
+| [`scripts/deploy-portal.js`](scripts/deploy-portal.js) | Implanta o Portal e grava o endereço, o ID da rede e o bloco de implantação em `frontend/public/portal-deployment.json`. |
+| [`test/`](test/) | Testes Hardhat, Mocha e Chai para clones, regras de votação, recompensas, pagamento em lotes e transferências ERC-20. |
+
+## Execução local
+
+Na raiz do repositório:
+
+```bash
+npm ci
+npm ci --prefix frontend
+npm test
 ```
 
-Once installed, let's run Hardhat's testing network:
+Em um terminal, inicie a rede local:
 
-```sh
+```bash
 npx hardhat node
 ```
 
-Then, on a new terminal, go to the repository's root folder and deploy the
-Portal contract:
+Em outro terminal, implante o Portal e inicie o frontend:
 
-```sh
+```bash
 npx hardhat run scripts/deploy-portal.js --network localhost
+npm --prefix frontend start
 ```
 
-The deploy script writes the official Portal address, chain ID and deployment block to
-`frontend/public/portal-deployment.json`. In MetaMask, select the local Hardhat network (`http://127.0.0.1:8545`, chain ID `31337`) and import an account from
-the Hardhat node. Then run the frontend:
+Abra [localhost:3000](http://localhost:3000). Para enviar transações, use a rede Hardhat Local na MetaMask, com RPC `http://127.0.0.1:8545`, ID `31337` e símbolo `ETH`. Importe duas contas de teste do nó para publicar com uma e avaliar com a outra.
 
-```sh
-cd frontend
-npm install
-npm start
-```
+## Deploy na Sepolia e publicação na Vercel
 
-Open [http://localhost:3000/](http://localhost:3000/) to read the news. Choose
-**Conectar MetaMask** to publish, vote or finalize a poll. The frontend loads
-the deployed Portal from the generated file. To
-publish the frontend, run its build after generating that file for the target
-network. Publish with one wallet and switch accounts in MetaMask to rate
-the article with a different wallet. Once voting closes, use **Finalizar
-votação** to issue the rewards. The activity section shows Portal events
-and each article displays the votes from its own event logs.
-
-## Deploy to Sepolia
-
-In Bash, set the Sepolia RPC URL and a deployer key for a test wallet
-funded with Sepolia ETH. Keep the private key out of source files.
+Exporte `SEPOLIA_RPC_URL` e `SEPOLIA_DEPLOYER_KEY` no terminal. Use uma carteira de teste abastecida com ETH da Sepolia e mantenha a chave privada fora do repositório.
 
 ```bash
-read -r -s -p 'Sepolia RPC URL: ' SEPOLIA_RPC_URL; echo
-read -r -s -p 'Sepolia deployer private key (0x...): ' SEPOLIA_DEPLOYER_KEY; echo
-export SEPOLIA_RPC_URL SEPOLIA_DEPLOYER_KEY
 npx hardhat run scripts/deploy-portal.js --network sepolia
-unset SEPOLIA_RPC_URL SEPOLIA_DEPLOYER_KEY
 ```
 
-Select Sepolia (chain ID 11155111) in MetaMask. The deploy updates the
-frontend configuration. Rebuild the frontend if serving a production build.
-Transaction fees use Sepolia ETH and Portal rewards use PUL.
+Na Vercel, use `frontend` como **Root Directory** e configure as variáveis de build abaixo com os dados gerados pelo deploy:
 
-## Publish the Sepolia frontend on Vercel
-
-After deploying the Portal to Sepolia, use the public `address` and
-`blockNumber` from `frontend/public/portal-deployment.json`. Import this
-repository into Vercel, set **Root Directory** to `frontend`, and add these
-build environment variables:
-
-| Variable | Value |
+| Variável | Valor |
 | --- | --- |
-| `REACT_APP_PORTAL_ADDRESS` | Portal address on Sepolia |
-| `REACT_APP_PORTAL_DEPLOYMENT_BLOCK` | Deployment block number in decimal |
+| `REACT_APP_PORTAL_ADDRESS` | Endereço do Portal na Sepolia |
+| `REACT_APP_PORTAL_DEPLOYMENT_BLOCK` | Número do bloco de implantação |
 
-These values are public. Keep `SEPOLIA_RPC_URL` and
-`SEPOLIA_DEPLOYER_KEY` in the deployer's local shell. The browser uses a public Sepolia RPC to read
-news and the wallet's RPC to send transactions. To override the read endpoint,
-set `REACT_APP_SEPOLIA_READ_RPC_URL` to a public browser-accessible URL.
-
-You can also publish the current working copy from the repository root
-using the Vercel CLI. This command reads the two public values from the
-generated file and aborts if it describes a local deployment:
-
-```bash
-(
-  set -e
-  portal_address=$(node -e '
-    const config = require("./frontend/public/portal-deployment.json");
-    if (config.chainId !== 11155111) throw Error("Deploy the Portal to Sepolia first.");
-    console.log(config.address);
-  ')
-  portal_block=$(node -p 'require("./frontend/public/portal-deployment.json").blockNumber')
-  npx vercel --cwd frontend --prod \
-    -b REACT_APP_PORTAL_ADDRESS="$portal_address" \
-    -b REACT_APP_PORTAL_DEPLOYMENT_BLOCK="$portal_block"
-)
-```
-
-Sign in to Vercel when prompted. The CLI prints the public deployment URL.
-If you change the Portal address or deployment block in the Vercel dashboard,
-redeploy the frontend to apply the new values.
-
-## User Guide
-
-You can find detailed instructions on using this repository and many tips in [its documentation](https://hardhat.org/tutorial).
-
-- [Writing and compiling contracts](https://hardhat.org/tutorial/writing-and-compiling-contracts/)
-- [Setting up the environment](https://hardhat.org/tutorial/setting-up-the-environment/)
-- [Testing Contracts](https://hardhat.org/tutorial/testing-contracts/)
-- [Setting up your wallet](https://hardhat.org/tutorial/boilerplate-project#how-to-use-it)
-- [Hardhat's full documentation](https://hardhat.org/docs/)
-
-For a complete introduction to Hardhat, refer to [this guide](https://hardhat.org/getting-started/#overview).
-
-## What's Included?
-
-This repository uses our recommended hardhat setup, by using our [`@nomicfoundation/hardhat-toolbox`](https://hardhat.org/hardhat-runner/plugins/nomicfoundation-hardhat-toolbox). When you use this plugin, you'll be able to:
-
-- Deploy and interact with your contracts using [ethers.js](https://docs.ethers.io/v5/) and the [`hardhat-ethers`](https://hardhat.org/hardhat-runner/plugins/nomiclabs-hardhat-ethers) plugin.
-- Test your contracts with [Mocha](https://mochajs.org/), [Chai](https://chaijs.com/) and our own [Hardhat Chai Matchers](https://hardhat.org/hardhat-chai-matchers) plugin.
-- Interact with Hardhat Network with our [Hardhat Network Helpers](https://hardhat.org/hardhat-network-helpers).
-- Verify the source code of your contracts with the [hardhat-etherscan](https://hardhat.org/hardhat-runner/plugins/nomiclabs-hardhat-etherscan) plugin.
-- Get metrics on the gas used by your contracts with the [hardhat-gas-reporter](https://github.com/cgewecke/hardhat-gas-reporter) plugin.
-- Measure your tests coverage with [solidity-coverage](https://github.com/sc-forks/solidity-coverage).
-
-This project also includes [a sample frontend/Dapp](./frontend), which uses [Create React App](https://github.com/facebook/create-react-app).
-
-## Troubleshooting
-
-- `Invalid nonce` errors: if you are seeing this error on the `npx hardhat node`
-  console, try resetting your Metamask account. This will reset the account's
-  transaction history and also the nonce. Open Metamask, click on your account
-  followed by `Settings > Advanced > Clear activity tab data`.
-
-## Setting up your editor
-
-[Hardhat for Visual Studio Code](https://hardhat.org/hardhat-vscode) is the official Hardhat extension that adds advanced support for Solidity to VSCode. If you use Visual Studio Code, give it a try!
-
-## Getting help and updates
-
-If you need help with this project, or with Hardhat in general, please read [this guide](https://hardhat.org/hardhat-runner/docs/guides/getting-help) to learn where and how to get it.
-
-For the latest news about Hardhat, [follow us on Twitter](https://twitter.com/HardhatHQ), and don't forget to star [our GitHub repository](https://github.com/NomicFoundation/hardhat)!
-
-**Happy _building_!**
+O frontend usa um RPC público para leitura e a carteira para enviar transações. Na MetaMask, selecione **Sepolia**, ID `11155111`.
